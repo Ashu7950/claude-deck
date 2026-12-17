@@ -55,9 +55,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .item .textcol .name { flex: none; }
 .item .meta { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item:has(.meta) { height: 40px; }
-.item .pin { display: none; background: none; border: 0; width: 22px; height: 22px; border-radius: 4px; font-size: 11px; padding: 0; filter: grayscale(1); opacity: .7; }
-.item:hover .pin { display: inline-block; }
-.item .pin:hover { background: #3a3a3a; filter: none; opacity: 1; }
+.item .pin { display: none; place-items: center; background: none; border: 0; color: var(--muted); width: 22px; height: 22px; border-radius: 4px; padding: 0; }
+.item:hover .pin { display: grid; }
+.item .pin:hover { background: #3a3a3a; color: var(--text); }
 .recent-head { width: 100%; background: none; border: 0; text-align: left; cursor: pointer; margin-top: 6px; border-top: 1px solid var(--line); padding-top: 14px; }
 .recent-head:hover .label { color: var(--text); }
 .recent-head .chev { width: 10px; font-size: 10px; }

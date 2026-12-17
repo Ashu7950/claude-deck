@@ -53,7 +53,9 @@ function readSessions() {
       missingSession = !fs.existsSync(sessionFile(dir, id));
     }
     // Keyed by folder + id (not line number), so editing the file keeps running sessions attached.
-    out.push({ key: `${dir}|${id}`, title, folder, dir, sid: id, exists, missingSession });
+    const key = `${dir}|${id}`;
+    if (out.some((o) => o.key === key)) return; // same session listed twice: show it once
+    out.push({ key, title, folder, dir, sid: id, exists, missingSession });
   });
   return out;
 }
@@ -189,7 +191,8 @@ ipcMain.handle('sessions:list', () => {
   const pinned = readSessions();
   const recent = discoverSessions(pinned).filter((r) => !pinned.some((p) => p.key === r.key));
   // Keep a running session visible even after it ages out of "recent".
-  const keep = sessions.filter((s) => s.recent && ptys.has(s.key) && !recent.some((r) => r.key === s.key));
+  const keep = sessions.filter((s) => s.recent && ptys.has(s.key)
+    && !recent.some((r) => r.key === s.key) && !pinned.some((p) => p.key === s.key || p.sid === s.sid));
   sessions = [...pinned, ...recent, ...keep];
   return { sessions, conf: CONF, running: [...ptys.keys()], recentDays: RECENT_DAYS };
 });
@@ -198,6 +201,7 @@ ipcMain.handle('sessions:list', () => {
 ipcMain.handle('session:pin', (_e, { key }) => {
   const s = sessions.find((x) => x.key === key);
   if (!s) return { error: 'Session not found.' };
+  if (readSessions().some((p) => p.sid === s.sid)) return { key }; // already pinned
   const title = String(s.title).replace(/[|\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
   fs.mkdirSync(path.dirname(CONF), { recursive: true });
   const prev = fs.existsSync(CONF) ? fs.readFileSync(CONF, 'utf8') : '';

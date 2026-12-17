@@ -243,9 +243,10 @@ function makeItem(s, n) {
       meta.append(warn);
       li.title = 'This session changed in the last few minutes, so it may still be open in another terminal.';
     }
-    const pin = document.createElement('button'); pin.className = 'pin'; pin.textContent = '📌';
+    const pin = document.createElement('button'); pin.className = 'pin';
+    pin.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 2h4M7 2v4l-2.5 3h7L9 6V2M8 9v5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     pin.title = 'Pin to your list';
-    pin.addEventListener('click', async (e) => { e.stopPropagation(); await deck.pin(s.key); load(); });
+    pin.addEventListener('click', async (e) => { e.stopPropagation(); pin.disabled = true; await deck.pin(s.key); load(); });
     const textCol = document.createElement('span'); textCol.className = 'textcol';
     textCol.append(name, meta);
     parts.splice(1, 1, textCol);
@@ -282,7 +283,7 @@ function renderList() {
   if (recent.length) {
     const h = document.createElement('button');
     h.className = 'group recent-head';
-    h.title = `Sessions from the last ${recentDays} days that aren't in your list. 📌 pins one.`;
+    h.title = `Sessions from the last ${recentDays} days that aren't in your list. The pin button adds one to it.`;
     h.innerHTML = `<span class="chev">${recentOpen ? '▾' : '▸'}</span><span class="label">Recent</span><span class="count">${recent.length}</span>`;
     h.addEventListener('click', () => { recentOpen = !recentOpen; localStorage.setItem('recentOpen', recentOpen ? '1' : '0'); renderList(); });
     listEl.appendChild(h);

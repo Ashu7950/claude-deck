@@ -318,6 +318,35 @@ function renderList() {
 
 // ---- keyboard ----------------------------------------------------------------
 
+// ---- resizable sidebar (drag its right edge; double-click resets) ---------------
+
+const SIDE_MIN = 180, SIDE_MAX = 520, SIDE_DEFAULT = 240;
+function setSideWidth(w, save = true) {
+  w = Math.round(Math.max(SIDE_MIN, Math.min(SIDE_MAX, w, innerWidth - 300)));
+  document.body.style.setProperty('--side-w', `${w}px`);
+  if (save) localStorage.setItem('sideWidth', String(w));
+}
+setSideWidth(Number(localStorage.getItem('sideWidth')) || SIDE_DEFAULT, false);
+{
+  const handle = document.getElementById('side-resize');
+  let fitTimer = null;
+  const refit = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { for (const k of shown) views.get(k)?.fit.fit(); }, 60); };
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    document.body.classList.add('resizing');
+    const move = (ev) => { setSideWidth(ev.clientX); refit(); };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing');
+      refit();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
+  handle.addEventListener('dblclick', () => { setSideWidth(SIDE_DEFAULT); refit(); });
+}
+
 // Alt+1…9: insert saved prompt N into the focused session.
 window.addEventListener('keydown', (e) => {
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code) || !activeKey) return;

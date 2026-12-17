@@ -11,6 +11,7 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Restore last workspace**: the Deck remembers which sessions were running and your pane layout; on the next launch one click brings them all back
 - **Quick switcher**: Ctrl+Shift+K (or 🔍), type a few letters, Enter (Shift+Enter opens it beside)
 - **Git branch** on each project heading
+- **Resizable sidebar**: drag its right edge (180–520 px, remembered); double-click the edge to reset
 - **Context meter** on each pane: how full the session's context window is; amber from 70 %, red from 90 % — time to `/compact`
 - **Saved prompts**: ⚡ on a pane or Alt+1…9 inserts one into Claude's prompt — it's never sent until you press Enter. Edit them from ⚡ → *Edit prompts…* (stored in `prompts.json` next to `sessions.conf`)
 - **Tray + hotkey**: Ctrl+Alt+D shows/hides the Deck from anywhere. Closing the window keeps it (and your sessions) running in the tray; **Ctrl+Q** or *Quit* in the ⚙ / tray menu really exits. ⚙ also has *Start at login* and turns notifications off

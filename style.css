@@ -16,11 +16,11 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font: 13px/1.4 "Ubuntu", system-ui, sans-serif; overflow: hidden; }
-body { display: grid; grid-template-columns: 240px 1fr; grid-template-rows: minmax(0, 1fr); }
+body { display: grid; grid-template-columns: var(--side-w, 240px) 1fr; grid-template-rows: minmax(0, 1fr); }
 button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---- sidebar ---- */
-#sidebar { display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); min-width: 0; min-height: 0; }
+#sidebar { position: relative; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); min-width: 0; min-height: 0; }
 #sidebar header { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
 .brand { font-weight: 600; letter-spacing: .2px; }
 .tools { display: flex; gap: 2px; }
@@ -216,3 +216,9 @@ dialog .lbtn:last-child:hover { color: #e88; }
 .prow .p-del { grid-column: 2; grid-row: 1; height: 28px; width: 28px; padding: 0; }
 #prompt-add { align-self: flex-start; background: none; border: 1px dashed #444; color: var(--muted); }
 #prompt-add:hover { color: var(--text); }
+
+/* ---- sidebar resize handle ---------------------------------------------------- */
+#side-resize { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; }
+#side-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
+#side-resize:hover::after, body.resizing #side-resize::after { background: var(--busy); }
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }

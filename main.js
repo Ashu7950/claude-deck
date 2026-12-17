@@ -1,11 +1,15 @@
 // Claude Deck — main process.
 // Reads ~/.config/claude-workspace/sessions.conf, runs each Claude session in a
 // pseudo-terminal on demand, and relays its I/O to the window.
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Notification, Tray, Menu, nativeImage, globalShortcut } = require('electron');
+const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+
+// Tests point this at a scratch folder so they never touch your real settings.
+if (process.env.CLAUDE_DECK_USER_DATA) app.setPath('userData', process.env.CLAUDE_DECK_USER_DATA);
 
 // ---- log + crash reporting ---------------------------------------------------
 // A GUI app on Windows has no console, so startup problems would be silent.
@@ -291,8 +295,214 @@ ipcMain.handle('list:save', (_e, { entries }) => {
 });
 
 
+// ---- settings (userData/settings.json) ---------------------------------------
+// Tests run extra copies next to your real one: no single-instance lock, tray or hotkey then.
+const TEST_MODE = !!(process.env.CLAUDE_WORKSPACE_CONF || process.env.CLAUDE_DECK_SELFTEST || process.env.CLAUDE_DECK_SMOKE_WINDOW);
+const DEFAULT_SETTINGS = { notifications: true, closeToTray: true, hotkey: 'CommandOrControl+Alt+D', startAtLogin: false };
+let settings = { ...DEFAULT_SETTINGS };
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+function loadSettings() {
+  try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* defaults */ }
+}
+function saveSettings() {
+  try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); } catch (e) { log('settings save failed:', e.message); }
+}
+
+// ---- window show/hide, tray, hotkey -----------------------------------------
+let tray = null;
+let quitting = false;
+let attentionCount = 0;
+let hiddenOnceHint = false;
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function toggleWindow() {
+  if (!win) return;
+  if (win.isVisible() && win.isFocused()) win.hide(); else showWindow();
+}
+function quitApp() { quitting = true; app.quit(); }
+
+function trayIcon() {
+  const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png'));
+  return img.isEmpty() ? img : img.resize({ width: IS_WIN ? 16 : 22, height: IS_WIN ? 16 : 22 });
+}
+
+function buildTrayMenu() {
+  if (!tray) return;
+  const hk = settings.hotkey.replace('CommandOrControl', IS_WIN ? 'Ctrl' : 'Ctrl');
+  tray.setToolTip(attentionCount ? `Claude Deck — ${attentionCount} need${attentionCount === 1 ? 's' : ''} you` : 'Claude Deck');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: attentionCount ? `Show Claude Deck (${attentionCount} need you)` : 'Show Claude Deck', click: showWindow },
+    { type: 'separator' },
+    { label: 'Notifications', type: 'checkbox', checked: settings.notifications, click: (m) => { settings.notifications = m.checked; saveSettings(); } },
+    { label: 'Keep running when the window is closed', type: 'checkbox', checked: settings.closeToTray, click: (m) => { settings.closeToTray = m.checked; saveSettings(); } },
+    { label: 'Start at login', type: 'checkbox', checked: settings.startAtLogin, click: (m) => { settings.startAtLogin = m.checked; saveSettings(); applyLoginItem(); } },
+    { label: `Show/hide: ${hk}`, enabled: false },
+    { type: 'separator' },
+    { label: 'Quit Claude Deck', click: quitApp },
+  ]));
+}
+
+function setupTray() {
+  if (TEST_MODE) return;
+  try {
+    tray = new Tray(trayIcon());
+    tray.on('click', toggleWindow);
+    buildTrayMenu();
+  } catch (e) { tray = null; log('tray unavailable:', e.message); }
+}
+
+function setupHotkey() {
+  if (TEST_MODE) return;
+  try {
+    if (!globalShortcut.register(settings.hotkey, toggleWindow)) log('hotkey already taken:', settings.hotkey);
+  } catch (e) { log('hotkey failed:', e.message); }
+}
+
+// Start at login. Electron does this itself on Windows/macOS; on Linux we
+// write an XDG autostart entry. Started that way the Deck stays in the tray.
+function applyLoginItem() {
+  if (TEST_MODE) return;
+  try {
+    if (process.platform === 'linux') {
+      const dir = path.join(HOME, '.config', 'autostart');
+      const file = path.join(dir, 'claude-deck.desktop');
+      if (settings.startAtLogin) {
+        const exe = process.env.APPIMAGE || process.execPath;
+        const cmd = process.defaultApp ? `"${exe}" "${app.getAppPath()}" --hidden` : `"${exe}" --hidden`;
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Claude Deck\nExec=${cmd}\nX-GNOME-Autostart-enabled=true\n`);
+      } else if (fs.existsSync(file)) fs.unlinkSync(file);
+    } else {
+      app.setLoginItemSettings({ openAtLogin: settings.startAtLogin, args: ['--hidden'] });
+    }
+  } catch (e) { log('start-at-login failed:', e.message); }
+}
+
+// ---- notifications + attention badge -----------------------------------------
+ipcMain.on('notify', (_e, { key, title, body }) => {
+  if (!settings.notifications || !Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: false });
+  n.on('click', () => { showWindow(); send('focus-session', { key }); });
+  n.show();
+});
+ipcMain.on('attention', (_e, { count }) => {
+  attentionCount = count;
+  try { app.setBadgeCount(count); } catch { /* not supported here */ }
+  if (win && IS_WIN) win.flashFrame(count > 0 && !win.isFocused());
+  buildTrayMenu();
+});
+ipcMain.on('app:quit', quitApp);
+ipcMain.handle('settings:get', () => ({ ...settings, hotkeyLabel: settings.hotkey.replace('CommandOrControl', 'Ctrl'), tray: !!tray }));
+ipcMain.handle('settings:set', (_e, patch) => {
+  for (const k of ['notifications', 'closeToTray', 'startAtLogin']) if (k in patch) settings[k] = !!patch[k];
+  saveSettings();
+  if ('startAtLogin' in patch) applyLoginItem();
+  buildTrayMenu();
+  return settings;
+});
+
+// ---- git status per folder -----------------------------------------------------
+const gitCache = new Map(); // dir -> { at, value }
+function gitStatus(dir) {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', dir, 'status', '--porcelain=v1', '--branch'], { timeout: 4000, windowsHide: true }, (err, out) => {
+      if (err) return resolve(null); // not a repo, or no git
+      const lines = out.split('\n').filter(Boolean);
+      const head = (lines[0] || '').replace(/^## /, '');
+      const branch = head.startsWith('No commits yet on ') ? head.slice(18) : head.split('...')[0].split(' ')[0];
+      const ahead = (/ahead (\d+)/.exec(head) || [])[1];
+      const behind = (/behind (\d+)/.exec(head) || [])[1];
+      resolve({ branch, changes: lines.length - 1, ahead: Number(ahead || 0), behind: Number(behind || 0) });
+    });
+  });
+}
+ipcMain.handle('git:status', async (_e, { dirs }) => {
+  const out = {};
+  await Promise.all((dirs || []).map(async (d) => {
+    const c = gitCache.get(d);
+    if (c && Date.now() - c.at < 15000) { out[d] = c.value; return; }
+    const value = fs.existsSync(d) ? await gitStatus(d) : null;
+    gitCache.set(d, { at: Date.now(), value });
+    out[d] = value;
+  }));
+  return out;
+});
+
+// ---- context usage per session ---------------------------------------------------
+// The last assistant message in a session file carries the token usage of that
+// turn; input + cache tokens ≈ how full the context window is.
+function readUsage(dir, sid) {
+  const file = sessionFile(dir, sid);
+  let fd;
+  try {
+    const size = fs.statSync(file).size;
+    const len = Math.min(size, 512 * 1024);
+    const buf = Buffer.alloc(len);
+    fd = fs.openSync(file, 'r');
+    fs.readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"usage"') || !lines[i].includes('"assistant"')) continue;
+      let o; try { o = JSON.parse(lines[i]); } catch { continue; }
+      const u = o.message && o.message.usage;
+      if (!u || o.isSidechain) continue;
+      const used = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.output_tokens || 0);
+      if (!used) continue;
+      const model = String(o.message.model || '');
+      return { used, model };
+    }
+  } catch { /* no file yet */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+  return null;
+}
+// The context window isn't in the file. A model counts as 1M-token if its id
+// says so or any of your sessions on it has gone past 200k; otherwise 200k.
+// CLAUDE_DECK_CONTEXT_LIMIT overrides it.
+const maxSeen = new Map(); // model -> highest usage seen
+function contextLimit(model) {
+  if (process.env.CLAUDE_DECK_CONTEXT_LIMIT) return Number(process.env.CLAUDE_DECK_CONTEXT_LIMIT);
+  return /\[?1m\]?$/i.test(model) || (maxSeen.get(model) || 0) > 200000 ? 1000000 : 200000;
+}
+ipcMain.handle('session:usage', (_e, { keys }) => {
+  const raw = {};
+  for (const k of keys || []) {
+    const s = sessions.find((x) => x.key === k);
+    if (!s || s.sid === 'latest') continue;
+    const u = readUsage(s.dir, s.sid);
+    if (u) { raw[k] = u; maxSeen.set(u.model, Math.max(maxSeen.get(u.model) || 0, u.used)); }
+  }
+  const out = {};
+  for (const [k, u] of Object.entries(raw)) out[k] = { ...u, limit: contextLimit(u.model) };
+  return out;
+});
+
+// ---- saved prompts (~/.config/claude-workspace/prompts.json) ------------------
+const PROMPTS = path.join(path.dirname(CONF), 'prompts.json');
+const DEFAULT_PROMPTS = [
+  { name: 'Pull & summarise', text: 'Pull the latest changes from main and summarise what changed since you last looked.' },
+  { name: 'Status update', text: "Give me a short status: what's done, what's in progress, and what's blocked." },
+  { name: 'Run tests', text: 'Run the tests and fix anything that fails. Tell me what you changed.' },
+  { name: 'Commit (no push)', text: "Commit the current changes with a clear message. Don't push." },
+];
+ipcMain.handle('prompts:get', () => {
+  try { return JSON.parse(fs.readFileSync(PROMPTS, 'utf8')); } catch { return DEFAULT_PROMPTS; }
+});
+ipcMain.handle('prompts:save', (_e, { prompts }) => {
+  const clean = (prompts || []).map((p) => ({ name: String(p.name || '').trim().slice(0, 60), text: String(p.text || '') }))
+    .filter((p) => p.name && p.text.trim());
+  fs.mkdirSync(path.dirname(PROMPTS), { recursive: true });
+  fs.writeFileSync(PROMPTS, JSON.stringify(clean, null, 2) + '\n');
+  return clean;
+});
+
 function createWindow() {
+  const startHidden = process.argv.includes('--hidden') && !TEST_MODE;
   win = new BrowserWindow({
+    show: !startHidden,
     width: 1400,
     height: 900,
     minWidth: 700,
@@ -307,6 +517,17 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  // Closing hides to the tray (sessions keep running) unless you quit.
+  win.on('close', (e) => {
+    if (quitting || !tray || !settings.closeToTray) return;
+    e.preventDefault();
+    win.hide();
+    if (!hiddenOnceHint && Notification.isSupported()) {
+      hiddenOnceHint = true;
+      new Notification({ title: 'Claude Deck is still running', body: `Your sessions keep going. Open it from the tray or with ${settings.hotkey.replace('CommandOrControl', 'Ctrl')}; quit from the tray menu.` }).show();
+    }
+  });
+  win.on('focus', () => { if (IS_WIN) win.flashFrame(false); });
   win.webContents.on('did-fail-load', (_e, code, desc) => log('page failed to load:', code, desc));
   win.webContents.on('render-process-gone', (_e, d) => log('window process gone:', JSON.stringify(d)));
   win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) log('page error:', message); });
@@ -355,7 +576,22 @@ app.setName('Claude Deck');
 log(`start v${app.getVersion()} electron ${process.versions.electron} ${process.platform} ${os.release()} ${process.arch}`
   + ` | claude=${CLAUDE} | list=${CONF} | terminal module ${pty ? 'loaded' : `FAILED: ${ptyError && ptyError.stack}`}`);
 app.on('child-process-gone', (_e, d) => log('child process gone:', JSON.stringify(d)));
-app.whenReady().then(process.env.CLAUDE_DECK_SELFTEST ? selfTest : createWindow);
+// One Claude Deck at a time: launching it again brings the running one forward.
+if (!TEST_MODE && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+  app.whenReady().then(() => {
+    if (process.env.CLAUDE_DECK_SELFTEST) { selfTest(); return; }
+    loadSettings();
+    createWindow();
+    setupTray();
+    setupHotkey();
+    if (!TEST_MODE) applyLoginItem();
+  });
+}
+app.on('before-quit', () => { quitting = true; });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* not ready */ } });
 app.on('window-all-closed', () => {
   for (const p of ptys.values()) { try { p.kill(); } catch { /* gone */ } }
   app.quit();

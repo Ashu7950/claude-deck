@@ -12,10 +12,13 @@
     <header>
       <span class="brand">Claude Deck</span>
       <span class="tools">
+        <button id="find" class="icon" title="Find a session (Ctrl+Shift+K)"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14" stroke-linecap="round"/></svg></button>
         <button id="new" class="icon" title="New session (Ctrl+Shift+N)">+</button>
         <button id="reload" class="icon" title="Reload session list (Ctrl+R)">↻</button>
+        <button id="settings" class="icon" title="Settings">⚙</button>
       </span>
     </header>
+    <button id="restore" hidden></button>
     <nav id="list" aria-label="Sessions"></nav>
     <footer>
       <button id="start-all">Start all</button>
@@ -27,6 +30,7 @@
       <p>Pick a session on the left.</p>
       <p class="hint">Ctrl+click a session (or ⧉) to see it beside another · up to 4 at once</p>
       <p class="hint">Ctrl+1…9 jumps to a session · Ctrl+Shift+1…9 opens it beside · Ctrl+Tab cycles</p>
+      <p class="hint">Ctrl+Shift+K finds a session · Alt+1…9 inserts a saved prompt · Ctrl+Alt+D shows/hides from anywhere</p>
     </div>
   </main>
   <dialog id="new-dialog">
@@ -60,6 +64,23 @@
       </menu>
     </form>
   </dialog>
+  <dialog id="switcher">
+    <input id="sw-input" placeholder="Find a session…  (Enter: open · Shift+Enter: open beside)" autocomplete="off" spellcheck="false">
+    <ul id="sw-list"></ul>
+  </dialog>
+  <dialog id="prompts-dialog">
+    <form method="dialog" id="prompts-form">
+      <h2>Saved prompts</h2>
+      <p class="sub">Inserted into the session's prompt from the ⚡ button or Alt+1…9 — never sent until you press Enter.</p>
+      <ul id="prompt-rows"></ul>
+      <button type="button" id="prompt-add">+ Add prompt</button>
+      <menu>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button id="prompts-save" value="save" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+  <div id="menu" role="menu" hidden></div>
   <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="renderer.js"></script>

@@ -94,9 +94,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .pane[hidden] { display: none; }
-.pane-head { display: none; }
-.split .pane-head { display: flex; align-items: center; gap: 8px; flex: none; height: 28px; padding: 0 4px 0 10px;
+.pane-head { display: flex; align-items: center; gap: 8px; flex: none; height: 28px; padding: 0 4px 0 10px;
   background: var(--side); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; user-select: none; }
+#stage:not(.split) .pane-head { box-shadow: inset 3px 0 0 var(--c); }
 .split .pane-head { box-shadow: inset 0 3px 0 var(--c); background: linear-gradient(var(--c-soft), var(--c-soft)), var(--side); }
 .split .pane.focused .pane-head { color: #fff; background: linear-gradient(var(--c-mid), var(--c-mid)), var(--side); }
 .split .pane.focused .pane-title { font-weight: 600; }
@@ -156,3 +156,65 @@ dialog .lbtn { flex: none; width: 28px; height: 28px; padding: 0; background: no
 dialog .lbtn:hover:not(:disabled) { background: #333; color: var(--text); }
 dialog .lbtn:disabled { opacity: .25; cursor: default; }
 dialog .lbtn:last-child:hover { color: #e88; }
+
+/* ---- pane header controls: context meter, prompts --------------------------- */
+.ctx { display: flex; align-items: center; gap: 6px; flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ctx[hidden] { display: none; }
+.ctx-bar { width: 46px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.09); overflow: hidden; }
+.ctx-fill { display: block; height: 100%; width: 0; border-radius: 2px; background: #7d8590; transition: width .4s ease; }
+.ctx.high .ctx-fill { background: #d9a650; }
+.ctx.high .ctx-pct { color: #d9a650; }
+.ctx.full .ctx-fill { background: var(--bad); }
+.ctx.full .ctx-pct { color: #e07070; }
+.pane-btn { background: none; border: 0; color: var(--muted); height: 22px; min-width: 22px; border-radius: 4px; font-size: 12px; line-height: 1; padding: 0 4px; }
+.pane-btn:hover { background: var(--hover); color: var(--text); }
+
+/* ---- git status on folder headings -------------------------------------------- */
+.group[data-dir] .label { flex: 0 0 auto; max-width: 72%; }
+.group .git { flex: 1 1 0; justify-content: flex-end; display: flex; align-items: center; gap: 5px; min-width: 0; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11px; }
+.group .git[hidden] { display: none; }
+.group .git .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #777; }
+.group .git .changes { color: #d9a650; flex: none; }
+.group .git .sync { color: var(--busy); flex: none; }
+
+/* ---- restore workspace -------------------------------------------------------- */
+#restore { margin: 8px 8px 2px; height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid #3b4a5c;
+  background: #22303f; color: #cfe3f7; font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+#restore:hover { background: #283a4d; }
+#restore[hidden] { display: none; }
+
+/* ---- quick switcher --------------------------------------------------------- */
+#switcher { width: 560px; margin-top: 12vh; padding: 6px; }
+#sw-input { height: 38px; font-size: 14px; border-color: transparent; background: #1a1a1a; }
+#sw-input:focus { border-color: transparent; outline: none; }
+#sw-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 52vh; overflow-y: auto; }
+.sw-item { --c: oklch(0.72 0.12 var(--hue, 250)); display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 6px; cursor: pointer; }
+.sw-item.sel { background: var(--active); box-shadow: inset 3px 0 0 var(--c); }
+.sw-item .sw-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-item .sw-meta { color: var(--muted); font-size: 12px; flex: none; }
+.sw-item .dot { flex: none; }
+.sw-none { padding: 10px; color: var(--muted); }
+
+/* ---- popup menu ------------------------------------------------------------- */
+#menu { position: fixed; z-index: 50; min-width: 210px; max-width: 340px; padding: 4px; border: 1px solid #3a3a3a; border-radius: 8px;
+  background: #252525; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+#menu[hidden] { display: none; }
+#menu hr { border: 0; border-top: 1px solid #333; margin: 4px 2px; }
+.menu-item { display: flex; align-items: center; gap: 10px; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 5px;
+  background: none; text-align: left; font-size: 12.5px; }
+.menu-item:hover, .menu-item:focus { background: var(--active); outline: none; }
+.menu-item .hint { margin-left: auto; color: var(--muted); font-size: 11px; }
+.menu-item.check::before { content: ''; width: 12px; flex: none; text-align: center; color: var(--ready); }
+.menu-item.check.on::before { content: '✓'; }
+
+/* ---- prompts editor ------------------------------------------------------------ */
+#prompts-dialog { width: 560px; }
+#prompt-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.prow { display: grid; grid-template-columns: 1fr 28px; gap: 4px 6px; padding: 8px; border: 1px solid #303030; border-radius: 6px; }
+.prow .p-name { grid-column: 1; height: 28px; }
+.prow .p-text { grid-column: 1; min-height: 44px; resize: vertical; padding: 6px 10px; font: inherit; font-size: 12.5px; color: var(--text);
+  background: #1a1a1a; border: 1px solid #3a3a3a; border-radius: 6px; outline: none; }
+.prow .p-text:focus { border-color: var(--busy); }
+.prow .p-del { grid-column: 2; grid-row: 1; height: 28px; width: 28px; padding: 0; }
+#prompt-add { align-self: flex-start; background: none; border: 1px dashed #444; color: var(--muted); }
+#prompt-add:hover { color: var(--text); }

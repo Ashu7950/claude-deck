@@ -7,7 +7,14 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Split view**: Ctrl+click (or ⧉) to show a session beside the current one, up to 4 (2 side by side, 3 = one tall + two stacked, 4 = 2×2)
 - **Finds your sessions**: a *Recent* section lists sessions from the last 7 days that aren't in your list (titled with Claude's own session titles), refreshed whenever you come back to the window; 📌 pins one. Sessions changed in the last few minutes are marked *active elsewhere?* and ask before opening, so you don't run one conversation in two places
 - **New sessions** from the app (`+`, or the `+` on a folder heading), saved so they resume next time
-- Sessions start only when you open them (or **Start all**); closing the window ends them — Claude keeps the conversations
+- **Notifications**: when a session finishes while you're in another app or looking at another session, you get a desktop notification; click it to jump there. The taskbar/dock shows how many are waiting
+- **Restore last workspace**: the Deck remembers which sessions were running and your pane layout; on the next launch one click brings them all back
+- **Quick switcher**: Ctrl+Shift+K (or 🔍), type a few letters, Enter (Shift+Enter opens it beside)
+- **Git status** on each project heading: branch, ±uncommitted changes, ↑ unpushed / ↓ behind
+- **Context meter** on each pane: how full the session's context window is; amber from 70 %, red from 90 % — time to `/compact`
+- **Saved prompts**: ⚡ on a pane or Alt+1…9 inserts one into Claude's prompt — it's never sent until you press Enter. Edit them from ⚡ → *Edit prompts…* (stored in `prompts.json` next to `sessions.conf`)
+- **Tray + hotkey**: Ctrl+Alt+D shows/hides the Deck from anywhere. Closing the window keeps it (and your sessions) running in the tray; **Ctrl+Q** or *Quit* in the ⚙ / tray menu really exits. ⚙ also has *Start at login* and turns notifications off
+- Sessions start only when you open them (or **Start all**); quitting ends them — Claude keeps the conversations
 
 ## Install
 
@@ -42,6 +49,10 @@ To find a session id: run `claude --resume` in the folder, or look in `~/.claude
 | Ctrl+1…9 | go to session 1…9 |
 | Ctrl+Shift+1…9 / Ctrl+click | open beside the current one |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous session |
+| Ctrl+Shift+K | find a session |
+| Alt+1…9 | insert saved prompt 1…9 (not sent) |
+| Ctrl+Alt+D | show / hide the Deck from anywhere |
+| Ctrl+Q | quit (closing the window only hides it) |
 | Ctrl+Shift+N | new session |
 | Ctrl+Shift+W | close the focused pane (the session keeps running) |
 | Ctrl+Shift+C / V | copy / paste |

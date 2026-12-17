@@ -55,7 +55,12 @@ function viewFor(key) {
   const hclose = document.createElement('button'); hclose.className = 'pane-close'; hclose.textContent = '×';
   hclose.title = 'Close this pane (the session keeps running)';
   hclose.addEventListener('click', (e) => { e.stopPropagation(); closePane(key); });
-  head.append(hdot, htitle, hclose);
+  const hctx = document.createElement('span'); hctx.className = 'ctx'; hctx.hidden = true;
+  hctx.innerHTML = '<span class="ctx-bar"><span class="ctx-fill"></span></span><span class="ctx-pct"></span>';
+  const hprompt = document.createElement('button'); hprompt.className = 'pane-btn'; hprompt.textContent = '⚡';
+  hprompt.title = 'Saved prompts (inserted, not sent)';
+  hprompt.addEventListener('click', (e) => { e.stopPropagation(); openPromptMenu(key, hprompt); });
+  head.append(hdot, htitle, hctx, hprompt, hclose);
   const el = document.createElement('div');
   el.className = 'term';
   pane.append(head, el);
@@ -75,7 +80,7 @@ function viewFor(key) {
   term.open(el);
   term.onData((d) => deck.write(key, d));
   term.onResize(({ cols, rows }) => deck.resize(key, cols, rows));
-  term.onBell(() => { const v = views.get(key); if (v && !isShown(key)) { v.unseen = true; renderItem(key); } });
+  term.onBell(() => { const v = views.get(key); if (v && isAway(key)) { if (!isShown(key)) v.unseen = true; notifyFinished(key, 'needs your attention'); renderItem(key); } });
   // Ctrl+Shift+C / Ctrl+Shift+V copy & paste, like GNOME Terminal.
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
@@ -84,7 +89,7 @@ function viewFor(key) {
     if (handleNavKey(e)) return false;
     return true;
   });
-  const v = { term, fit, pane, el, state: 'idle', unseen: false, lastOutput: 0, quietTimer: null };
+  const v = { term, fit, pane, el, state: 'idle', unseen: false, lastOutput: 0, quietTimer: null, burst: 0, startedAt: 0 };
   views.set(key, v);
   return v;
 }
@@ -103,7 +108,9 @@ async function ensureStarted(key) {
     fitEvenIfHidden(v);
     v.term.reset();
     const ok = await deck.start(key, v.term.cols, v.term.rows);
+    v.startedAt = Date.now();
     setState(key, ok ? 'busy' : 'missing');
+    if (ok) saveWorkspace();
   }
 }
 
@@ -138,6 +145,7 @@ function layoutPanes(refit = true) {
   const cur = sessions.find((s) => s.key === activeKey);
   document.title = cur ? `${cur.title} — Claude Deck` : 'Claude Deck';
   if (refit) requestAnimationFrame(() => { for (const k of shown) views.get(k)?.fit.fit(); });
+  saveWorkspace();
 }
 
 // Click: focus it if it's on screen, otherwise put it in the focused pane.
@@ -200,6 +208,7 @@ function renderItem(key) {
   li.title = `${s.title}\n${s.folder}\n${st.label}\nCtrl+click: open beside`;
   const pane = views.get(key)?.pane;
   if (pane && !pane.hidden) pane.querySelector('.pane-head').className = `pane-head ${st.cls}`;
+  updateAttention();
 }
 
 let ordered = [];          // sessions in sidebar order (what Ctrl+1…9 / Ctrl+Tab follow)
@@ -229,7 +238,7 @@ function makeItem(s, n) {
   name.textContent = s.recent ? s.title : (s.title.replace(/^[^:]{1,20}:\s*/, '') || s.title);
   const num = document.createElement('span'); num.className = 'num'; num.textContent = n <= 9 ? String(n) : '';
   const stop = document.createElement('button'); stop.className = 'stop'; stop.textContent = '■'; stop.title = 'Stop this session';
-  stop.addEventListener('click', (e) => { e.stopPropagation(); deck.stop(s.key); });
+  stop.addEventListener('click', (e) => { e.stopPropagation(); deck.stop(s.key).then(() => setTimeout(saveWorkspace, 300)); });
   const beside = document.createElement('button'); beside.className = 'beside'; beside.textContent = '⧉';
   beside.title = 'Open beside (Ctrl+click)';
   beside.addEventListener('click', (e) => { e.stopPropagation(); select(s.key, true); });
@@ -261,6 +270,7 @@ function makeItem(s, n) {
 }
 
 function renderList() {
+  updateAttention();
   listEl.textContent = '';
   ordered = [];
   const pinned = sessions.filter((s) => !s.recent);
@@ -271,12 +281,15 @@ function renderList() {
     const h = document.createElement('div');
     h.className = 'group';
     h.title = folder;
+    h.dataset.dir = items[0].dir;
     const label = document.createElement('span'); label.className = 'label';
     label.textContent = folder === '~' ? 'home' : folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
     const add = document.createElement('button'); add.className = 'add'; add.textContent = '+';
     add.title = `New session in ${folder}`;
     add.addEventListener('click', () => openNewDialog(items[0].dir));
-    h.append(label, add);
+    const git = document.createElement('span'); git.className = 'git';
+    h.append(label, git, add);
+    paintGit(h);
     listEl.appendChild(h);
     for (const s of items) { ordered.push(s); listEl.appendChild(makeItem(s, ordered.length)); renderItem(s.key); }
   }
@@ -305,9 +318,23 @@ function renderList() {
 
 // ---- keyboard ----------------------------------------------------------------
 
+// Alt+1…9: insert saved prompt N into the focused session.
+window.addEventListener('keydown', (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code) || !activeKey) return;
+  if (document.querySelector('dialog[open]')) return;
+  const p = prompts[Number(e.code.slice(5)) - 1];
+  if (!p) return;
+  e.preventDefault(); e.stopPropagation();
+  insertPrompt(activeKey, p.text);
+}, true);
+loadPrompts();
+document.getElementById('restore').addEventListener('click', restoreWorkspace);
+
 function handleNavKey(e) {
   if (e.type !== 'keydown' || !e.ctrlKey || e.altKey) return false;
   if (e.shiftKey && e.code === 'KeyN') { openNewDialog(); return true; }
+  if (!e.shiftKey && e.code === 'KeyQ') { deck.quit(); return true; }
+  if (e.shiftKey && e.code === 'KeyK') { openSwitcher(); return true; }
   if (e.shiftKey && e.code === 'KeyW') { if (shown.length > 1) closePane(activeKey); return true; }
   if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
     const s = ordered[Number(e.code.slice(5)) - 1];
@@ -331,17 +358,303 @@ function handleNavKey(e) {
 }
 window.addEventListener('keydown', (e) => { if (handleNavKey(e)) e.preventDefault(); });
 
+// ---- notifications + attention count --------------------------------------------
+
+// "Away" from a session: it isn't on screen, or the whole window isn't in front.
+const isAway = (key) => !isShown(key) || !document.hasFocus();
+
+function notifyFinished(key, what) {
+  const s = sessions.find((x) => x.key === key);
+  if (!s) return;
+  const where = s.folder === '~' ? 'home' : s.folder.split(/[\\/]/).pop();
+  deck.notify(key, s.title.replace(/^[^:]{1,20}:\s*/, '') || s.title, `${where} · ${what}`);
+}
+
+let lastAttention = -1;
+function updateAttention() {
+  const n = [...views.values()].filter((v) => v.unseen).length;
+  if (n !== lastAttention) { lastAttention = n; deck.attention(n); }
+}
+deck.onFocusSession(({ key }) => { if (sessions.some((s) => s.key === key)) select(key); });
+window.addEventListener('focus', () => {
+  // Coming back to the window counts as seeing what's on screen.
+  for (const k of shown) { const v = views.get(k); if (v) v.unseen = false; }
+  renderList();
+});
+
+// ---- restore last workspace ----------------------------------------------------
+// Remembers which sessions were running and the pane layout; offered on launch.
+
+const WS_KEY = 'workspace';
+let restoring = false;
+function saveWorkspace() {
+  if (restoring) return;
+  const open = [...views.entries()].filter(([, v]) => v.state === 'busy' || v.state === 'ready').map(([k]) => k);
+  if (!open.length && !shown.length) return; // don't overwrite yesterday's with an empty start
+  localStorage.setItem(WS_KEY, JSON.stringify({ open, shown, active: activeKey, at: Date.now() }));
+}
+function savedWorkspace() {
+  try { return JSON.parse(localStorage.getItem(WS_KEY) || 'null'); } catch { return null; }
+}
+function offerRestore() {
+  const btn = document.getElementById('restore');
+  const ws = savedWorkspace();
+  const known = ws ? ws.open.filter((k) => sessions.some((s) => s.key === k && s.exists)) : [];
+  const running = [...views.values()].some((v) => v.state === 'busy' || v.state === 'ready');
+  btn.hidden = !known.length || running;
+  if (!btn.hidden) {
+    btn.textContent = `Restore last workspace · ${known.length} session${known.length === 1 ? '' : 's'}`;
+    btn.title = known.map((k) => sessions.find((s) => s.key === k).title).join('\n');
+  }
+}
+async function restoreWorkspace() {
+  const ws = savedWorkspace();
+  if (!ws) return;
+  restoring = true;
+  document.getElementById('restore').hidden = true;
+  const known = ws.open.filter((k) => sessions.some((s) => s.key === k && s.exists));
+  shown = (ws.shown || []).filter((k) => known.includes(k)).slice(0, MAX_PANES);
+  activeKey = known.includes(ws.active) ? ws.active : shown[0] || known[0] || null;
+  if (!shown.length && activeKey) shown = [activeKey];
+  for (const k of shown) viewFor(k);
+  layoutPanes(false);
+  for (const k of known) {
+    await ensureStarted(k);
+    await new Promise((r) => setTimeout(r, 500)); // stagger the Claudes
+  }
+  restoring = false;
+  layoutPanes();
+  renderList();
+  views.get(activeKey)?.term.focus();
+}
+
+// ---- git status on folder headings ---------------------------------------------
+
+const gitInfo = new Map(); // dir -> { branch, changes, ahead, behind } | null
+function paintGit(h) {
+  const g = gitInfo.get(h.dataset.dir);
+  const el = h.querySelector('.git');
+  if (!el) return;
+  if (!g) { el.textContent = ''; el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = '';
+  const br = document.createElement('span'); br.className = 'branch'; br.textContent = g.branch;
+  el.append(br);
+  if (g.changes) { const c = document.createElement('span'); c.className = 'changes'; c.textContent = `±${g.changes}`; el.append(c); }
+  if (g.ahead) { const a = document.createElement('span'); a.className = 'sync'; a.textContent = `↑${g.ahead}`; el.append(a); }
+  if (g.behind) { const b = document.createElement('span'); b.className = 'sync'; b.textContent = `↓${g.behind}`; el.append(b); }
+  el.title = `git: ${g.branch}\n${g.changes ? `${g.changes} uncommitted change${g.changes === 1 ? '' : 's'}` : 'clean'}`
+    + `${g.ahead ? `\n${g.ahead} commit${g.ahead === 1 ? '' : 's'} not pushed` : ''}${g.behind ? `\n${g.behind} behind the remote` : ''}`;
+}
+async function refreshGit() {
+  const dirs = [...new Set(sessions.filter((s) => !s.recent && s.exists).map((s) => s.dir))];
+  if (!dirs.length) return;
+  const res = await deck.gitStatus(dirs);
+  for (const d of dirs) gitInfo.set(d, res[d] || null);
+  listEl.querySelectorAll('.group[data-dir]').forEach(paintGit);
+}
+setInterval(() => { if (document.hasFocus()) refreshGit(); }, 30000);
+
+// ---- context meter on each pane -------------------------------------------------
+
+async function refreshUsage(keys) {
+  keys = keys.filter((k) => views.has(k));
+  if (!keys.length) return;
+  const res = await deck.usage(keys);
+  for (const k of keys) {
+    const u = res[k];
+    const el = views.get(k).pane.querySelector('.ctx');
+    if (!u) { el.hidden = true; continue; }
+    const pct = Math.min(100, Math.round((u.used / u.limit) * 100));
+    el.hidden = false;
+    el.className = `ctx${pct >= 90 ? ' full' : pct >= 70 ? ' high' : ''}`;
+    el.querySelector('.ctx-fill').style.width = `${pct}%`;
+    el.querySelector('.ctx-pct').textContent = `${pct}%`;
+    el.title = `Context: ${Math.round(u.used / 1000)}k of ${u.limit / 1000}k tokens (${pct}%)`
+      + (pct >= 70 ? '\nConsider /compact soon, or start a fresh session for a new task.' : '');
+  }
+}
+setInterval(() => refreshUsage(shown), 20000);
+
+// ---- quick switcher (Ctrl+Shift+K) ----------------------------------------------
+
+const swDlg = document.getElementById('switcher');
+const swInput = document.getElementById('sw-input');
+const swList = document.getElementById('sw-list');
+let swHits = [];
+let swSel = 0;
+
+function fuzzyScore(q, text) {
+  // Every query word must appear; earlier and word-start matches rank higher.
+  let score = 0;
+  for (const w of q.toLowerCase().split(/\s+/).filter(Boolean)) {
+    const i = text.indexOf(w);
+    if (i < 0) return -1;
+    score += 100 - Math.min(i, 90) + (i === 0 || /[\s:/\\·-]/.test(text[i - 1]) ? 30 : 0);
+  }
+  return score;
+}
+function renderSwitcher() {
+  const q = swInput.value.trim();
+  const pool = sessions.filter((s) => s.exists);
+  swHits = q
+    ? pool.map((s) => ({ s, sc: fuzzyScore(q, `${s.title} ${s.folder}`.toLowerCase()) })).filter((x) => x.sc >= 0)
+      .sort((a, b) => b.sc - a.sc).map((x) => x.s)
+    : [...pool].sort((a, b) => (views.get(b.key)?.lastOutput || b.mtimeMs || 0) - (views.get(a.key)?.lastOutput || a.mtimeMs || 0));
+  swHits = swHits.slice(0, 12);
+  swSel = Math.min(swSel, Math.max(0, swHits.length - 1));
+  swList.textContent = '';
+  swHits.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.className = `sw-item ${statusOf(s).cls}${i === swSel ? ' sel' : ''}`;
+    tint(li, s);
+    li.innerHTML = '<span class="dot"></span><span class="sw-title"></span><span class="sw-meta"></span>';
+    li.querySelector('.sw-title').textContent = s.title;
+    li.querySelector('.sw-meta').textContent = `${s.folder === '~' ? 'home' : s.folder.split(/[\\/]/).pop()}${s.recent ? ' · recent' : ''}`;
+    li.addEventListener('mousedown', (e) => { e.preventDefault(); pickSwitcher(i, e.ctrlKey || e.shiftKey); });
+    swList.appendChild(li);
+  });
+  if (!swHits.length) swList.innerHTML = '<li class="sw-none">No matching session</li>';
+}
+function openSwitcher() {
+  if (swDlg.open) return;
+  swInput.value = '';
+  swSel = 0;
+  renderSwitcher();
+  swDlg.showModal();
+  swInput.focus();
+}
+function pickSwitcher(i, beside) {
+  const s = swHits[i];
+  swDlg.close();
+  if (s) select(s.key, beside);
+}
+swInput.addEventListener('input', () => { swSel = 0; renderSwitcher(); });
+swInput.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { swSel = Math.min(swSel + 1, swHits.length - 1); renderSwitcher(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { swSel = Math.max(swSel - 1, 0); renderSwitcher(); e.preventDefault(); }
+  else if (e.key === 'Enter') { pickSwitcher(swSel, e.shiftKey || e.ctrlKey); e.preventDefault(); }
+});
+swDlg.addEventListener('close', () => { if (activeKey) views.get(activeKey)?.term.focus(); });
+document.getElementById('find').addEventListener('click', openSwitcher);
+
+// ---- popup menu (saved prompts, settings) -----------------------------------------
+
+const menuEl = document.getElementById('menu');
+function openMenu(anchor, items) {
+  menuEl.textContent = '';
+  for (const it of items) {
+    if (it === '-') { menuEl.appendChild(document.createElement('hr')); continue; }
+    const b = document.createElement('button');
+    b.className = `menu-item${it.check !== undefined ? ' check' : ''}${it.check ? ' on' : ''}`;
+    b.textContent = it.label;
+    if (it.hint) { const h = document.createElement('span'); h.className = 'hint'; h.textContent = it.hint; b.appendChild(h); }
+    if (it.title) b.title = it.title;
+    b.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); it.run(); });
+    menuEl.appendChild(b);
+  }
+  menuEl.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = menuEl.offsetWidth; const h = menuEl.offsetHeight;
+  menuEl.style.left = `${Math.max(6, Math.min(r.right - w, innerWidth - w - 6))}px`;
+  menuEl.style.top = `${r.bottom + h + 6 > innerHeight ? Math.max(6, r.top - h - 4) : r.bottom + 4}px`;
+  menuEl.querySelector('button')?.focus();
+}
+function closeMenu() { menuEl.hidden = true; }
+document.addEventListener('mousedown', (e) => { if (!menuEl.hidden && !menuEl.contains(e.target)) closeMenu(); });
+menuEl.addEventListener('keydown', (e) => {
+  const btns = [...menuEl.querySelectorAll('button')];
+  const i = btns.indexOf(document.activeElement);
+  if (e.key === 'Escape') { closeMenu(); e.preventDefault(); }
+  if (e.key === 'ArrowDown') { btns[(i + 1) % btns.length]?.focus(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { btns[(i - 1 + btns.length) % btns.length]?.focus(); e.preventDefault(); }
+});
+
+// ---- saved prompts ---------------------------------------------------------------
+// Inserted into the session's prompt (as a paste), never sent: you press Enter.
+
+let prompts = [];
+async function loadPrompts() { prompts = await deck.getPrompts(); }
+async function insertPrompt(key, text) {
+  if (!isShown(key) || activeKey !== key) await select(key);
+  const v = views.get(key);
+  if (!v || (v.state !== 'busy' && v.state !== 'ready')) return;
+  v.term.paste(text);
+  v.term.focus();
+}
+async function openPromptMenu(key, anchor) {
+  await loadPrompts();
+  const items = prompts.map((p, i) => ({ label: p.name, hint: i < 9 ? `Alt+${i + 1}` : '', title: p.text, run: () => insertPrompt(key, p.text) }));
+  if (items.length) items.push('-');
+  items.push({ label: 'Edit prompts…', run: openPromptsDialog });
+  openMenu(anchor, items);
+}
+
+const prDlg = document.getElementById('prompts-dialog');
+const prRows = document.getElementById('prompt-rows');
+function promptRow(p = { name: '', text: '' }) {
+  const li = document.createElement('li');
+  li.className = 'prow';
+  li.innerHTML = '<input class="p-name" maxlength="60" placeholder="Name"><textarea class="p-text" rows="2" placeholder="Text to insert"></textarea><button type="button" class="icon p-del" title="Delete">×</button>';
+  li.querySelector('.p-name').value = p.name;
+  li.querySelector('.p-text').value = p.text;
+  li.querySelector('.p-del').addEventListener('click', () => li.remove());
+  return li;
+}
+async function openPromptsDialog() {
+  await loadPrompts();
+  prRows.textContent = '';
+  prompts.forEach((p) => prRows.appendChild(promptRow(p)));
+  prDlg.showModal();
+  prRows.querySelector('input')?.focus();
+}
+document.getElementById('prompt-add').addEventListener('click', () => {
+  const r = promptRow(); prRows.appendChild(r); r.querySelector('input').focus();
+});
+document.getElementById('prompts-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'save') return;
+  prompts = await deck.savePrompts([...prRows.querySelectorAll('.prow')].map((li) => ({
+    name: li.querySelector('.p-name').value, text: li.querySelector('.p-text').value,
+  })));
+});
+prDlg.addEventListener('close', () => { if (activeKey) views.get(activeKey)?.term.focus(); });
+
+// ---- settings menu ---------------------------------------------------------------
+
+document.getElementById('settings').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const st = await deck.getSettings();
+  const toggle = (k) => async () => { await deck.setSettings({ [k]: !st[k] }); };
+  openMenu(btn, [
+    { label: 'Notifications', check: st.notifications, title: 'A system notification when a session finishes while you are looking elsewhere', run: toggle('notifications') },
+    { label: 'Keep running when closed', check: st.closeToTray, title: 'Closing the window hides it; sessions keep running. Quit with Ctrl+Q.', run: toggle('closeToTray') },
+    { label: 'Start at login', check: st.startAtLogin, title: 'Starts hidden; open it with the hotkey or the tray icon', run: toggle('startAtLogin') },
+    '-',
+    { label: 'Saved prompts…', run: openPromptsDialog },
+    { label: `Show/hide from anywhere`, hint: st.hotkeyLabel, run: () => {} },
+    '-',
+    { label: 'Quit Claude Deck', hint: 'Ctrl+Q', run: () => deck.quit() },
+  ]);
+});
+
 // ---- pty events ----------------------------------------------------------------
 
 deck.onData(({ key, data }) => {
   const v = viewFor(key);
   v.term.write(data);
   v.lastOutput = Date.now();
+  v.burst += data.length;
   if (v.state !== 'busy') setState(key, 'busy');
   clearTimeout(v.quietTimer);
   v.quietTimer = setTimeout(() => {
+    // A real turn produces a few KB; ignore tiny redraws and the history
+    // replay right after a session is resumed.
+    const meaningful = v.burst > 1500 && Date.now() - v.startedAt > 8000;
+    v.burst = 0;
     if (!isShown(key)) v.unseen = true;
     setState(key, 'ready');
+    if (meaningful && isAway(key)) notifyFinished(key, 'finished — waiting for you');
+    refreshUsage([key]);
   }, QUIET_MS);
 });
 deck.onExit(({ key }) => {
@@ -485,6 +798,9 @@ async function load() {
   assignColours(sessions);
   for (const s of sessions) { const v = views.get(s.key); if (v) tint(v.pane, s); }
   shown = shown.filter((k) => keys.has(k));
+  offerRestore();
+  refreshGit();
+  refreshUsage([...views.keys()]);
   if (activeKey && !keys.has(activeKey)) activeKey = shown[0] ?? null;
   renderList();
   layoutPanes();

@@ -16,13 +16,11 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     # Debian 11 (glibc 2.31): what we build against is the oldest glibc we run on,
-    # so the app works on Ubuntu 20.04+ / Debian 11+.
+    # so the app works on Ubuntu 20.04+ / Debian 11+. The image already has every
+    # tool the build needs (Debian 11's package servers are archived, so no apt here).
     container: node:22-bullseye
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install tools
-        run: apt-get update && apt-get install -y --no-install-recommends xvfb xauth libgtk-3-0 libnss3 libxss1 libasound2 libgbm1 file binutils
 
       - run: npm ci
 
@@ -32,17 +30,14 @@ jobs:
       - name: Build AppImage + deb
         run: npx electron-builder --linux --publish never
 
-      - name: Self-test the packaged app
-        run: |
-          mkdir -p "/tmp/deck test/proj"
-          printf '#!/bin/sh\necho "fake claude: $*"\nsleep 30\n' > "/tmp/deck test/fake claude"
-          chmod +x "/tmp/deck test/fake claude"
-          echo "Test | /tmp/deck test/proj | 00000000-0000-4000-8000-000000000000" > /tmp/deck-test.conf
-          CLAUDE_DECK_SELFTEST=1 CLAUDE_DECK_SELFTEST_OUT=/tmp/selftest.txt \
-          CLAUDE_WORKSPACE_CONF=/tmp/deck-test.conf CLAUDE_DECK_CLAUDE="/tmp/deck test/fake claude" \
-            xvfb-run -a dist/linux-unpacked/claude-deck --no-sandbox || true
-          cat /tmp/selftest.txt
-          grep -q "fake claude: --session-id 00000000-0000-4000-8000-000000000000" /tmp/selftest.txt
+      - name: Pack the unpacked app for the test job
+        run: tar -C dist -czf linux-unpacked.tgz linux-unpacked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-unpacked
+          path: linux-unpacked.tgz
+          retention-days: 3
 
       - uses: actions/upload-artifact@v4
         with:
@@ -51,6 +46,28 @@ jobs:
             dist/*.AppImage
             dist/*.deb
           if-no-files-found: error
+
+  # Run the packaged Linux app on a current Ubuntu (built on Debian 11 above).
+  linux-test:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-unpacked
+      - name: Self-test the packaged app
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+          tar -xzf linux-unpacked.tgz
+          mkdir -p "/tmp/deck test/proj"
+          printf '#!/bin/sh\necho "fake claude: $*"\nsleep 30\n' > "/tmp/deck test/fake claude"
+          chmod +x "/tmp/deck test/fake claude"
+          echo "Test | /tmp/deck test/proj | 00000000-0000-4000-8000-000000000000" > /tmp/deck-test.conf
+          CLAUDE_DECK_SELFTEST=1 CLAUDE_DECK_SELFTEST_OUT=/tmp/selftest.txt \
+          CLAUDE_WORKSPACE_CONF=/tmp/deck-test.conf CLAUDE_DECK_CLAUDE="/tmp/deck test/fake claude" \
+            xvfb-run -a linux-unpacked/claude-deck --no-sandbox || true
+          cat /tmp/selftest.txt
+          grep -q "fake claude: --session-id 00000000-0000-4000-8000-000000000000" /tmp/selftest.txt
 
   windows:
     runs-on: windows-latest
@@ -82,7 +99,8 @@ jobs:
           $env:CLAUDE_DECK_CLAUDE = $fake
           $p = Start-Process -FilePath 'dist\win-unpacked\claude-deck.exe' -PassThru -Wait
           Get-Content $out
-          if (-not (Select-String -Path $out -Pattern 'fake claude: --session-id 00000000-0000-4000-8000-000000000000' -Quiet)) { throw 'self-test failed' }
+          # cmd's %* keeps the quotes Claude Deck puts around arguments; real claude strips them.
+          if (-not (Select-String -Path $out -Pattern 'fake claude: --session-id "00000000-0000-4000-8000' -SimpleMatch -Quiet)) { throw 'self-test failed' }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -94,7 +112,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [linux, linux-test, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -106,4 +124,6 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Claude Deck $GITHUB_REF_NAME" --generate-notes
+        run: |
+          rm -f out/linux-unpacked.tgz
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Claude Deck $GITHUB_REF_NAME" --generate-notes

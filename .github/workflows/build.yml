@@ -112,13 +112,13 @@ jobs:
           foreach ($exe in @('dist\win-unpacked\claude-deck.exe', (Get-ChildItem dist\*Portable*.exe).FullName)) {
             Remove-Item $out -ErrorAction SilentlyContinue
             $p = Start-Process -FilePath $exe -PassThru
-            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$exe did not finish within 3 minutes" }
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "${exe} did not finish within 3 minutes" }
             $deadline = (Get-Date).AddSeconds(60)
             while (-not (Test-Path $out) -and (Get-Date) -lt $deadline) { Start-Sleep 2 }   # portable launcher may exit before the app
-            if (-not (Test-Path $out)) { throw "$exe: window never reported back" }
+            if (-not (Test-Path $out)) { throw "${exe}: window never reported back" }
             $r = Get-Content $out -Raw
-            Write-Host "$exe -> $r"
-            if ($r -notmatch 'window-smoke: ok' -or $r -notmatch 'pty=loaded') { throw "$exe: window check failed" }
+            Write-Host "${exe} -> $r"
+            if ($r -notmatch 'window-smoke: ok' -or $r -notmatch 'pty=loaded') { throw "${exe}: window check failed" }
           }
 
       - name: Show app log

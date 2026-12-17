@@ -5,6 +5,7 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Side panel** grouped by project folder, each session with its own colour
 - **Status at a glance**: blue = working · green = idle · orange = finished while you were elsewhere · hollow = not started
 - **Split view**: Ctrl+click (or ⧉) to show a session beside the current one, up to 4 (2 side by side, 3 = one tall + two stacked, 4 = 2×2)
+- **Finds your sessions**: a *Recent* section lists sessions from the last 7 days that aren't in your list (titled with Claude's own session titles), refreshed whenever you come back to the window; 📌 pins one. Sessions changed in the last few minutes are marked *active elsewhere?* and ask before opening, so you don't run one conversation in two places
 - **New sessions** from the app (`+`, or the `+` on a folder heading), saved so they resume next time
 - Sessions start only when you open them (or **Start all**); closing the window ends them — Claude keeps the conversations
 

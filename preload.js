@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('deck', {
   resize: (key, cols, rows) => ipcRenderer.send('pty:resize', { key, cols, rows }),
   openConfig: () => ipcRenderer.invoke('conf:open'),
   info: () => ipcRenderer.invoke('app:info'),
+  pin: (key) => ipcRenderer.invoke('session:pin', { key }),
   create: (title, dir) => ipcRenderer.invoke('session:create', { title, dir }),
   pickFolder: (start) => ipcRenderer.invoke('folder:pick', { start }),
   onData: (fn) => ipcRenderer.on('pty:data', (_e, m) => fn(m)),

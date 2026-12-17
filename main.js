@@ -58,6 +58,74 @@ function readSessions() {
   return out;
 }
 
+// ---- discovery: recent sessions not in the list ---------------------------
+// Claude writes one <id>.jsonl per session under ~/.claude/projects/<folder>/.
+// Each line is JSON; we need the session's folder ("cwd"), a title (the last
+// "custom-title" from /rename, else the last "ai-title"), else the first prompt.
+const RECENT_DAYS = Number(process.env.CLAUDE_DECK_RECENT_DAYS || 7);
+const RECENT_MAX = 20;
+const PROJECTS = path.join(HOME, '.claude', 'projects');
+const metaCache = new Map(); // file -> { mtimeMs, meta }
+
+function readMeta(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  let cwd = ''; let custom = ''; let ai = ''; let first = '';
+  for (const m of text.matchAll(/"customTitle":"((?:[^"\\]|\\.)*)"/g)) custom = m[1];
+  for (const m of text.matchAll(/"aiTitle":"((?:[^"\\]|\\.)*)"/g)) ai = m[1];
+  for (const line of text.split('\n')) {
+    if (cwd && first) break;
+    if (!line.includes('"cwd"') && !line.includes('"type":"user"')) continue;
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    if (!cwd && typeof o.cwd === 'string') cwd = o.cwd;
+    if (!first && o.type === 'user' && !o.isMeta && !o.isSidechain) {
+      let c = o.message && o.message.content;
+      if (Array.isArray(c)) c = c.filter((x) => x && x.type === 'text').map((x) => x.text).join(' ');
+      if (typeof c === 'string' && c.trim() && !c.trimStart().startsWith('<')) first = c.replace(/\s+/g, ' ').trim();
+    }
+  }
+  const unq = (t) => { try { return JSON.parse(`"${t}"`); } catch { return t; } };
+  const title = custom ? unq(custom) : ai ? unq(ai) : first.slice(0, 60);
+  return { cwd, title, hasPrompt: !!(custom || ai || first) };
+}
+
+function discoverSessions(pinned) {
+  const pinnedIds = new Set(pinned.map((p) => p.sid));
+  const since = Date.now() - RECENT_DAYS * 86400e3;
+  const found = [];
+  let dirs = [];
+  try { dirs = fs.readdirSync(PROJECTS, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
+  for (const d of dirs) {
+    let files = [];
+    try { files = fs.readdirSync(path.join(PROJECTS, d.name)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+    for (const f of files) {
+      const sid = f.slice(0, -6);
+      if (pinnedIds.has(sid)) continue;
+      const file = path.join(PROJECTS, d.name, f);
+      let st; try { st = fs.statSync(file); } catch { continue; }
+      if (st.mtimeMs < since) continue;
+      found.push({ file, sid, mtimeMs: st.mtimeMs });
+    }
+  }
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const out = [];
+  for (const f of found) {
+    if (out.length >= RECENT_MAX) break;
+    let c = metaCache.get(f.file);
+    if (!c || c.mtimeMs !== f.mtimeMs) {
+      try { c = { mtimeMs: f.mtimeMs, meta: readMeta(f.file) }; } catch { continue; }
+      metaCache.set(f.file, c);
+    }
+    const { cwd, title, hasPrompt } = c.meta;
+    if (!cwd || !hasPrompt) continue; // empty sessions (opened and closed) are noise
+    const folder = cwd === HOME ? '~' : cwd.startsWith(HOME + path.sep) ? `~${cwd.slice(HOME.length)}` : cwd;
+    out.push({
+      key: `${cwd}|${f.sid}`, title: title || f.sid.slice(0, 8), folder, dir: cwd, sid: f.sid,
+      exists: fs.existsSync(cwd), missingSession: false, recent: true, mtimeMs: f.mtimeMs,
+    });
+  }
+  return out;
+}
+
 let win = null;
 let sessions = [];
 const ptys = new Map(); // key -> IPty
@@ -118,8 +186,23 @@ function stopSession(key) {
 }
 
 ipcMain.handle('sessions:list', () => {
-  sessions = readSessions();
-  return { sessions, conf: CONF, running: [...ptys.keys()] };
+  const pinned = readSessions();
+  const recent = discoverSessions(pinned).filter((r) => !pinned.some((p) => p.key === r.key));
+  // Keep a running session visible even after it ages out of "recent".
+  const keep = sessions.filter((s) => s.recent && ptys.has(s.key) && !recent.some((r) => r.key === s.key));
+  sessions = [...pinned, ...recent, ...keep];
+  return { sessions, conf: CONF, running: [...ptys.keys()], recentDays: RECENT_DAYS };
+});
+
+// Pin a discovered session: append it to the list file.
+ipcMain.handle('session:pin', (_e, { key }) => {
+  const s = sessions.find((x) => x.key === key);
+  if (!s) return { error: 'Session not found.' };
+  const title = String(s.title).replace(/[|\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+  fs.mkdirSync(path.dirname(CONF), { recursive: true });
+  const prev = fs.existsSync(CONF) ? fs.readFileSync(CONF, 'utf8') : '';
+  fs.appendFileSync(CONF, `${prev && !prev.endsWith('\n') ? '\n' : ''}${title} | ${s.folder} | ${s.sid}\n`);
+  return { key };
 });
 ipcMain.handle('pty:start', (_e, { key, cols, rows }) => startSession(key, cols, rows));
 ipcMain.handle('pty:stop', (_e, { key }) => stopSession(key));

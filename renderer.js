@@ -144,6 +144,9 @@ function layoutPanes(refit = true) {
 // beside = true (Ctrl+click / ⧉): add it as another pane.
 async function select(key, beside = false) {
   if (!key) return;
+  const target = sessions.find((x) => x.key === key);
+  if (target && activeElsewhere(target)
+      && !window.confirm(`"${target.title}" was active ${ago(target.mtimeMs)} ago and may still be open in another terminal.\n\nOpening it here too can mix up the conversation. Open it anyway?`)) return;
   if (!isShown(key)) {
     if (beside && shown.length > 0 && shown.length < MAX_PANES) {
       shown.push(key);
@@ -199,11 +202,70 @@ function renderItem(key) {
   if (pane && !pane.hidden) pane.querySelector('.pane-head').className = `pane-head ${st.cls}`;
 }
 
+let ordered = [];          // sessions in sidebar order (what Ctrl+1…9 / Ctrl+Tab follow)
+let recentDays = 7;
+let recentOpen = localStorage.getItem('recentOpen') !== '0';
+
+// Recently written by a Claude that isn't running here: probably open in another terminal.
+const ELSEWHERE_MS = 3 * 60 * 1000;
+const activeElsewhere = (s) => s.recent && Date.now() - s.mtimeMs < ELSEWHERE_MS && !views.has(s.key);
+
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 2) return 'now';
+  if (m < 60) return `${m} min`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h` : `${Math.round(h / 24)} d`;
+}
+
+function makeItem(s, n) {
+  const li = document.createElement('div');
+  li.dataset.key = s.key;
+  tint(li, s);
+  li.tabIndex = 0;
+  li.setAttribute('role', 'button');
+  const dot = document.createElement('span'); dot.className = 'dot';
+  const name = document.createElement('span'); name.className = 'name';
+  name.textContent = s.recent ? s.title : (s.title.replace(/^[^:]{1,20}:\s*/, '') || s.title);
+  const num = document.createElement('span'); num.className = 'num'; num.textContent = n <= 9 ? String(n) : '';
+  const stop = document.createElement('button'); stop.className = 'stop'; stop.textContent = '■'; stop.title = 'Stop this session';
+  stop.addEventListener('click', (e) => { e.stopPropagation(); deck.stop(s.key); });
+  const beside = document.createElement('button'); beside.className = 'beside'; beside.textContent = '⧉';
+  beside.title = 'Open beside (Ctrl+click)';
+  beside.addEventListener('click', (e) => { e.stopPropagation(); select(s.key, true); });
+  const parts = [dot, name];
+  if (s.recent) {
+    const meta = document.createElement('span'); meta.className = 'meta';
+    const where = s.folder === '~' ? 'home' : s.folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+    meta.textContent = `${where} · ${ago(s.mtimeMs)}`;
+    if (activeElsewhere(s)) {
+      const warn = document.createElement('span'); warn.className = 'elsewhere'; warn.textContent = ' · active elsewhere?';
+      meta.append(warn);
+      li.title = 'This session changed in the last few minutes, so it may still be open in another terminal.';
+    }
+    const pin = document.createElement('button'); pin.className = 'pin'; pin.textContent = '📌';
+    pin.title = 'Pin to your list';
+    pin.addEventListener('click', async (e) => { e.stopPropagation(); await deck.pin(s.key); load(); });
+    const textCol = document.createElement('span'); textCol.className = 'textcol';
+    textCol.append(name, meta);
+    parts.splice(1, 1, textCol);
+    parts.push(num, pin, beside, stop);
+  } else {
+    parts.push(num, beside, stop);
+  }
+  li.append(...parts);
+  li.addEventListener('click', (e) => select(s.key, e.ctrlKey || e.metaKey));
+  li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(s.key); } });
+  return li;
+}
+
 function renderList() {
   listEl.textContent = '';
+  ordered = [];
+  const pinned = sessions.filter((s) => !s.recent);
+  const recent = sessions.filter((s) => s.recent);
   const groups = new Map();
-  sessions.forEach((s) => { if (!groups.has(s.folder)) groups.set(s.folder, []); groups.get(s.folder).push(s); });
-  let n = 0;
+  pinned.forEach((s) => { if (!groups.has(s.folder)) groups.set(s.folder, []); groups.get(s.folder).push(s); });
   for (const [folder, items] of groups) {
     const h = document.createElement('div');
     h.className = 'group';
@@ -215,26 +277,20 @@ function renderList() {
     add.addEventListener('click', () => openNewDialog(items[0].dir));
     h.append(label, add);
     listEl.appendChild(h);
-    for (const s of items) {
-      n += 1;
-      const li = document.createElement('div');
-      li.dataset.key = s.key;
-      tint(li, s);
-      li.tabIndex = 0;
-      li.setAttribute('role', 'button');
-      const dot = document.createElement('span'); dot.className = 'dot';
-      const name = document.createElement('span'); name.className = 'name';
-      name.textContent = s.title.replace(/^[^:]{1,20}:\s*/, '') || s.title;
-      const num = document.createElement('span'); num.className = 'num'; num.textContent = n <= 9 ? String(n) : '';
-      const stop = document.createElement('button'); stop.className = 'stop'; stop.textContent = '■'; stop.title = 'Stop this session';
-      stop.addEventListener('click', (e) => { e.stopPropagation(); deck.stop(s.key); });
-      const beside = document.createElement('button'); beside.className = 'beside'; beside.textContent = '⧉';
-      beside.title = 'Open beside (Ctrl+click)';
-      beside.addEventListener('click', (e) => { e.stopPropagation(); select(s.key, true); });
-      li.append(dot, name, num, beside, stop);
-      li.addEventListener('click', (e) => select(s.key, e.ctrlKey || e.metaKey));
-      li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(s.key); } });
-      listEl.appendChild(li);
+    for (const s of items) { ordered.push(s); listEl.appendChild(makeItem(s, ordered.length)); renderItem(s.key); }
+  }
+  if (recent.length) {
+    const h = document.createElement('button');
+    h.className = 'group recent-head';
+    h.title = `Sessions from the last ${recentDays} days that aren't in your list. 📌 pins one.`;
+    h.innerHTML = `<span class="chev">${recentOpen ? '▾' : '▸'}</span><span class="label">Recent</span><span class="count">${recent.length}</span>`;
+    h.addEventListener('click', () => { recentOpen = !recentOpen; localStorage.setItem('recentOpen', recentOpen ? '1' : '0'); renderList(); });
+    listEl.appendChild(h);
+    for (const s of recent) {
+      // A collapsed section still shows the sessions you have open.
+      if (!recentOpen && !isShown(s.key) && !views.has(s.key)) continue;
+      ordered.push(s);
+      listEl.appendChild(makeItem(s, ordered.length));
       renderItem(s.key);
     }
   }
@@ -253,20 +309,20 @@ function handleNavKey(e) {
   if (e.shiftKey && e.code === 'KeyN') { openNewDialog(); return true; }
   if (e.shiftKey && e.code === 'KeyW') { if (shown.length > 1) closePane(activeKey); return true; }
   if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-    const s = sessions[Number(e.code.slice(5)) - 1];
+    const s = ordered[Number(e.code.slice(5)) - 1];
     if (s) select(s.key, true);
     return true;
   }
   if (!e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
-    const s = sessions[Number(e.code.slice(5)) - 1];
+    const s = ordered[Number(e.code.slice(5)) - 1];
     if (s) select(s.key);
     return true;
   }
   if (e.code === 'Tab') {
-    if (!sessions.length) return true;
-    const i = Math.max(0, sessions.findIndex((s) => s.key === activeKey));
-    const next = (i + (e.shiftKey ? -1 : 1) + sessions.length) % sessions.length;
-    select(sessions[next].key);
+    if (!ordered.length) return true;
+    const i = Math.max(0, ordered.findIndex((s) => s.key === activeKey));
+    const next = (i + (e.shiftKey ? -1 : 1) + ordered.length) % ordered.length;
+    select(ordered[next].key);
     return true;
   }
   if (!e.shiftKey && e.code === 'KeyR' && document.activeElement?.closest('#sidebar')) { load(); return true; }
@@ -300,7 +356,7 @@ document.getElementById('edit').addEventListener('click', () => deck.openConfig(
 document.getElementById('reload').addEventListener('click', () => load());
 document.getElementById('start-all').addEventListener('click', async () => {
   for (const s of sessions) {
-    if (!s.exists) continue;
+    if (!s.exists || s.recent) continue;
     await ensureStarted(s.key);
     await new Promise((r) => setTimeout(r, 600)); // stagger, so 8 Claudes don't start in the same instant
   }
@@ -375,6 +431,7 @@ async function load() {
     if (!keys.has(k) && v.state !== 'busy' && v.state !== 'ready') { v.term.dispose(); v.pane.remove(); views.delete(k); }
   }
   sessions = res.sessions;
+  recentDays = res.recentDays || recentDays;
   assignColours(sessions);
   for (const s of sessions) { const v = views.get(s.key); if (v) tint(v.pane, s); }
   shown = shown.filter((k) => keys.has(k));
@@ -384,3 +441,7 @@ async function load() {
 }
 
 load();
+
+// Pick up sessions started elsewhere (e.g. in a normal terminal) when you come back to the window.
+let lastFocusLoad = 0;
+window.addEventListener('focus', () => { if (Date.now() - lastFocusLoad > 5000) { lastFocusLoad = Date.now(); load(); } });

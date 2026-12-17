@@ -139,3 +139,20 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 
 ::-webkit-scrollbar-thumb:hover { background-color: #4a4a4a; }
 
 .item .meta .elsewhere { color: var(--accent); }
+
+/* ---- edit-list dialog ---- */
+#list-dialog { width: 520px; }
+dialog .sub { margin: -6px 0 0; color: var(--muted); font-size: 12px; }
+#list-rows:focus { outline: none; }
+#list-rows { list-style: none; margin: 0; padding: 0; max-height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.lrow { --c: oklch(0.72 0.12 var(--hue, 250)); display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 12px; border-radius: 6px;
+  background: #1c1c1c; box-shadow: inset 3px 0 0 var(--c); }
+.lrow .ltext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lrow input { height: 28px; padding: 0 8px; background: transparent; border-color: transparent; }
+.lrow input:hover { border-color: #3a3a3a; }
+.lrow input:focus { background: #1a1a1a; border-color: var(--busy); }
+.lrow .lfolder { padding: 0 9px; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+dialog .lbtn { flex: none; width: 28px; height: 28px; padding: 0; background: none; border: 0; color: var(--muted); font-size: 12px; }
+dialog .lbtn:hover:not(:disabled) { background: #333; color: var(--text); }
+dialog .lbtn:disabled { opacity: .25; cursor: default; }
+dialog .lbtn:last-child:hover { color: #e88; }

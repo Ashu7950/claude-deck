@@ -237,13 +237,30 @@ ipcMain.handle('folder:pick', async (_e, { start }) => {
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('app:info', () => ({ platform: process.platform, home: HOME }));
-ipcMain.handle('conf:open', () => {
-  if (!fs.existsSync(CONF)) {
-    fs.mkdirSync(path.dirname(CONF), { recursive: true });
-    fs.writeFileSync(CONF, '# Title | folder | session-id\n');
-  }
-  return shell.openPath(CONF);
+// Save the pinned list from the in-app editor: entries in the new order.
+// Comment lines in the file are kept (the leading block on top, the rest
+// at the end), and the previous file is kept as sessions.conf.bak.
+ipcMain.handle('list:save', (_e, { entries }) => {
+  if (!Array.isArray(entries)) return { error: 'Nothing to save.' };
+  const clean = (v) => String(v || '').replace(/[|\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+  const prev = fs.existsSync(CONF) ? fs.readFileSync(CONF, 'utf8') : '';
+  const lines = prev.split('\n');
+  const head = [];
+  let i = 0;
+  for (; i < lines.length && (lines[i].trim().startsWith('#') || !lines[i].trim()); i++) head.push(lines[i]);
+  const otherComments = lines.slice(i).filter((l) => l.trim().startsWith('#'));
+  const body = entries
+    .map((e) => ({ title: clean(e.title), folder: clean(e.folder), sid: clean(e.sid) }))
+    .filter((e) => e.title && e.folder && e.sid)
+    .map((e) => `${e.title} | ${e.folder} | ${e.sid}`);
+  while (head.length && !head[head.length - 1].trim()) head.pop();
+  const out = [...head, ...(head.length ? [''] : []), ...body, ...(otherComments.length ? ['', ...otherComments] : [])].join('\n') + '\n';
+  fs.mkdirSync(path.dirname(CONF), { recursive: true });
+  if (prev) fs.writeFileSync(`${CONF}.bak`, prev);
+  fs.writeFileSync(CONF, out);
+  return { ok: true };
 });
+
 
 function createWindow() {
   win = new BrowserWindow({

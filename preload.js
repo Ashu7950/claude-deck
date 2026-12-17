@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('deck', {
   stop: (key) => ipcRenderer.invoke('pty:stop', { key }),
   write: (key, data) => ipcRenderer.send('pty:write', { key, data }),
   resize: (key, cols, rows) => ipcRenderer.send('pty:resize', { key, cols, rows }),
-  openConfig: () => ipcRenderer.invoke('conf:open'),
+  saveList: (entries) => ipcRenderer.invoke('list:save', { entries }),
   info: () => ipcRenderer.invoke('app:info'),
   pin: (key) => ipcRenderer.invoke('session:pin', { key }),
   create: (title, dir) => ipcRenderer.invoke('session:create', { title, dir }),

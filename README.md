@@ -23,7 +23,7 @@ You need Claude Code installed and signed in (`claude` works in a terminal). Win
 
 ## Your session list
 
-`~/.config/claude-workspace/sessions.conf` (on Windows `C:\Users\<you>\.config\claude-workspace\sessions.conf`). The `+` button and **Edit list** manage it for you; by hand it is one session per line:
+`~/.config/claude-workspace/sessions.conf` (on Windows `C:\Users\<you>\.config\claude-workspace\sessions.conf`). The `+` button, the pin on Recent sessions and **Edit list** (rename, reorder, unpin) manage it for you; by hand it is one session per line:
 
 ```
 # Title            | folder        | session id

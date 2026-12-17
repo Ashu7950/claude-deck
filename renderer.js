@@ -353,7 +353,56 @@ deck.onExit(({ key }) => {
 
 // ---- buttons -------------------------------------------------------------------
 
-document.getElementById('edit').addEventListener('click', () => deck.openConfig());
+// ---- edit list (in-app) -------------------------------------------------------
+
+const listDlg = document.getElementById('list-dialog');
+const rowsEl = document.getElementById('list-rows');
+let draft = []; // [{ title, folder, sid, hue }]
+
+function renderRows(focusIndex) {
+  rowsEl.textContent = '';
+  document.getElementById('list-empty').hidden = draft.length > 0;
+  draft.forEach((e, i) => {
+    const row = document.createElement('li');
+    row.className = 'lrow';
+    row.style.setProperty('--hue', e.hue ?? 250);
+    const text = document.createElement('div'); text.className = 'ltext';
+    const input = document.createElement('input');
+    input.value = e.title; input.maxLength = 80; input.setAttribute('aria-label', 'Title');
+    input.addEventListener('input', () => { e.title = input.value; });
+    const where = document.createElement('span'); where.className = 'lfolder'; where.textContent = e.folder; where.title = e.folder;
+    text.append(input, where);
+    const btn = (label, title, fn, disabled) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'lbtn'; b.textContent = label; b.title = title;
+      b.disabled = !!disabled; b.addEventListener('click', fn); return b;
+    };
+    const move = (d) => () => { const j = i + d; [draft[i], draft[j]] = [draft[j], draft[i]]; renderRows(j); };
+    row.append(text,
+      btn('▲', 'Move up', move(-1), i === 0),
+      btn('▼', 'Move down', move(1), i === draft.length - 1),
+      btn('×', 'Unpin', () => { draft.splice(i, 1); renderRows(Math.min(i, draft.length - 1)); }));
+    rowsEl.appendChild(row);
+  });
+  if (focusIndex != null && focusIndex >= 0) rowsEl.children[focusIndex]?.querySelector('input')?.focus();
+}
+
+document.getElementById('edit').addEventListener('click', () => {
+  if (listDlg.open) return;
+  draft = sessions.filter((s) => !s.recent).map((s) => ({ title: s.title, folder: s.folder, sid: s.sid, hue: s.hue }));
+  renderRows();
+  listDlg.showModal();
+  rowsEl.querySelector('input')?.focus();
+});
+listDlg.addEventListener('close', () => { const v = views.get(activeKey); if (v) v.term.focus(); });
+document.getElementById('list-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'save') return;
+  e.preventDefault();
+  if (draft.some((d) => !d.title.trim())) { rowsEl.querySelector('input:placeholder-shown, input')?.focus(); return; }
+  const res = await deck.saveList(draft.map(({ title, folder, sid }) => ({ title, folder, sid })));
+  if (res?.error) return;
+  listDlg.close();
+  load();
+});
 document.getElementById('reload').addEventListener('click', () => load());
 document.getElementById('start-all').addEventListener('click', async () => {
   for (const s of sessions) {

@@ -48,6 +48,18 @@
       </menu>
     </form>
   </dialog>
+  <dialog id="list-dialog">
+    <form method="dialog" id="list-form">
+      <h2>Your sessions</h2>
+      <p class="sub">Rename, reorder, or unpin. Unpinning only removes it from this list; the conversation is kept.</p>
+      <ul id="list-rows"></ul>
+      <p id="list-empty" class="sub" hidden>No pinned sessions. Pin one from Recent, or start one with +.</p>
+      <menu>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button id="list-save" value="save" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
   <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="renderer.js"></script>

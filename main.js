@@ -6,7 +6,32 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const pty = require('node-pty');
+
+// ---- log + crash reporting ---------------------------------------------------
+// A GUI app on Windows has no console, so startup problems would be silent.
+// Everything goes to <userData>/claude-deck.log
+// (Windows: %APPDATA%\\Claude Deck\\claude-deck.log, Linux: ~/.config/Claude Deck/claude-deck.log).
+let LOG_FILE = '';
+function log(...parts) {
+  try {
+    if (!LOG_FILE) LOG_FILE = path.join(app.getPath('userData'), 'claude-deck.log');
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${parts.join(' ')}\n`);
+  } catch { /* logging must never crash the app */ }
+}
+process.on('uncaughtException', (e) => {
+  log('uncaught exception:', e && e.stack ? e.stack : String(e));
+  try { dialog.showErrorBox('Claude Deck hit an error', `${e && e.message ? e.message : e}\n\nDetails are in:\n${LOG_FILE}`); } catch { /* no UI yet */ }
+  app.exit(1);
+});
+process.on('unhandledRejection', (e) => log('unhandled rejection:', e && e.stack ? e.stack : String(e)));
+
+// The terminal module is native code; if it can't load on this machine
+// (e.g. a missing Visual C++ runtime on Windows), still open the window and
+// show why, instead of exiting before anything appears.
+let pty = null;
+let ptyError = null;
+try { pty = require('node-pty'); } catch (e) { ptyError = e; }
 
 const HOME = os.homedir();
 const IS_WIN = process.platform === 'win32';
@@ -138,6 +163,10 @@ function send(channel, payload) {
 
 function startSession(key, cols, rows) {
   if (ptys.has(key)) return true;
+  if (!pty) {
+    send('pty:data', { key, data: `\x1b[31mThe terminal component could not load on this machine:\x1b[0m\r\n${String(ptyError && ptyError.message).replace(/\n/g, '\r\n')}\r\n\r\nLog: ${LOG_FILE}\r\n` });
+    return false;
+  }
   const s = sessions.find((x) => x.key === key);
   if (!s || !s.exists) return false;
   // latest -> --continue; a saved session -> --resume; an id with no saved
@@ -278,7 +307,24 @@ function createWindow() {
     },
   });
   win.setMenuBarVisibility(false);
+  win.webContents.on('did-fail-load', (_e, code, desc) => log('page failed to load:', code, desc));
+  win.webContents.on('render-process-gone', (_e, d) => log('window process gone:', JSON.stringify(d)));
+  win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) log('page error:', message); });
   win.loadFile('index.html');
+  // CI: CLAUDE_DECK_SMOKE_WINDOW=1 opens the real window, checks the page came up, exits.
+  if (process.env.CLAUDE_DECK_SMOKE_WINDOW) {
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      let ok = false; let detail = '';
+      try {
+        detail = await win.webContents.executeJavaScript(`[!!document.querySelector('#sidebar .brand'), typeof Terminal, typeof FitAddon].join(',')`);
+        ok = detail === 'true,function,object';
+      } catch (e) { detail = e.message; }
+      const report = `window-smoke: ${ok ? 'ok' : 'FAILED'} (${detail}) pty=${pty ? 'loaded' : `missing: ${ptyError && ptyError.message}`}\n`;
+      console.log(report);
+      if (process.env.CLAUDE_DECK_SELFTEST_OUT) fs.writeFileSync(process.env.CLAUDE_DECK_SELFTEST_OUT, report);
+      app.exit(ok && pty ? 0 : 1);
+    }, 1500));
+  }
   // Links printed in a terminal open in the normal browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -306,6 +352,9 @@ function selfTest() {
 }
 
 app.setName('Claude Deck');
+log(`start v${app.getVersion()} electron ${process.versions.electron} ${process.platform} ${os.release()} ${process.arch}`
+  + ` | claude=${CLAUDE} | list=${CONF} | terminal module ${pty ? 'loaded' : `FAILED: ${ptyError && ptyError.stack}`}`);
+app.on('child-process-gone', (_e, d) => log('child process gone:', JSON.stringify(d)));
 app.whenReady().then(process.env.CLAUDE_DECK_SELFTEST ? selfTest : createWindow);
 app.on('window-all-closed', () => {
   for (const p of ptys.values()) { try { p.kill(); } catch { /* gone */ } }

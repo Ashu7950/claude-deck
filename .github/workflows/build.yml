@@ -102,6 +102,30 @@ jobs:
           # cmd's %* keeps the quotes Claude Deck puts around arguments; real claude strips them.
           if (-not (Select-String -Path $out -Pattern 'fake claude: --session-id "00000000-0000-4000-8000' -SimpleMatch -Quiet)) { throw 'self-test failed' }
 
+      - name: Open the real window (unpacked app, then the portable exe)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'window.txt'
+          $env:CLAUDE_DECK_SMOKE_WINDOW = '1'
+          $env:CLAUDE_DECK_SELFTEST_OUT = $out
+          Remove-Item Env:CLAUDE_DECK_SELFTEST -ErrorAction SilentlyContinue
+          foreach ($exe in @('dist\win-unpacked\claude-deck.exe', (Get-ChildItem dist\*Portable*.exe).FullName)) {
+            Remove-Item $out -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe -PassThru
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$exe did not finish within 3 minutes" }
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not (Test-Path $out) -and (Get-Date) -lt $deadline) { Start-Sleep 2 }   # portable launcher may exit before the app
+            if (-not (Test-Path $out)) { throw "$exe: window never reported back" }
+            $r = Get-Content $out -Raw
+            Write-Host "$exe -> $r"
+            if ($r -notmatch 'window-smoke: ok' -or $r -notmatch 'pty=loaded') { throw "$exe: window check failed" }
+          }
+
+      - name: Show app log
+        if: always()
+        shell: pwsh
+        run: Get-Content (Join-Path $env:APPDATA 'Claude Deck\claude-deck.log') -ErrorAction SilentlyContinue
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows

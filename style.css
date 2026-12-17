@@ -174,8 +174,6 @@ dialog .lbtn:last-child:hover { color: #e88; }
 .group .git { flex: 1 1 0; justify-content: flex-end; display: flex; align-items: center; gap: 5px; min-width: 0; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11px; }
 .group .git[hidden] { display: none; }
 .group .git .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #777; }
-.group .git .changes { color: #d9a650; flex: none; }
-.group .git .sync { color: var(--busy); flex: none; }
 
 /* ---- restore workspace -------------------------------------------------------- */
 #restore { margin: 8px 8px 2px; height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid #3b4a5c;

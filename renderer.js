@@ -440,11 +440,7 @@ function paintGit(h) {
   el.innerHTML = '';
   const br = document.createElement('span'); br.className = 'branch'; br.textContent = g.branch;
   el.append(br);
-  if (g.changes) { const c = document.createElement('span'); c.className = 'changes'; c.textContent = `±${g.changes}`; el.append(c); }
-  if (g.ahead) { const a = document.createElement('span'); a.className = 'sync'; a.textContent = `↑${g.ahead}`; el.append(a); }
-  if (g.behind) { const b = document.createElement('span'); b.className = 'sync'; b.textContent = `↓${g.behind}`; el.append(b); }
-  el.title = `git: ${g.branch}\n${g.changes ? `${g.changes} uncommitted change${g.changes === 1 ? '' : 's'}` : 'clean'}`
-    + `${g.ahead ? `\n${g.ahead} commit${g.ahead === 1 ? '' : 's'} not pushed` : ''}${g.behind ? `\n${g.behind} behind the remote` : ''}`;
+  el.title = `git branch: ${g.branch}`;
 }
 async function refreshGit() {
   const dirs = [...new Set(sessions.filter((s) => !s.recent && s.exists).map((s) => s.dir))];

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Claude Deck</title>
+  <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <header>
+      <span class="brand">Claude Deck</span>
+      <span class="tools">
+        <button id="new" class="icon" title="New session (Ctrl+Shift+N)">+</button>
+        <button id="reload" class="icon" title="Reload session list (Ctrl+R)">↻</button>
+      </span>
+    </header>
+    <nav id="list" aria-label="Sessions"></nav>
+    <footer>
+      <button id="start-all">Start all</button>
+      <button id="edit">Edit list</button>
+    </footer>
+  </aside>
+  <main id="stage">
+    <div id="empty">
+      <p>Pick a session on the left.</p>
+      <p class="hint">Ctrl+click a session (or ⧉) to see it beside another · up to 4 at once</p>
+      <p class="hint">Ctrl+1…9 jumps to a session · Ctrl+Shift+1…9 opens it beside · Ctrl+Tab cycles</p>
+    </div>
+  </main>
+  <dialog id="new-dialog">
+    <form method="dialog" id="new-form">
+      <h2>New session</h2>
+      <label>Title
+        <input id="new-title" required maxlength="80" placeholder="e.g. Fix login bug" autocomplete="off">
+      </label>
+      <label>Folder
+        <span class="row">
+          <select id="new-folder"></select>
+          <button type="button" id="new-browse">Browse…</button>
+        </span>
+      </label>
+      <p id="new-error" class="error" hidden></p>
+      <menu>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button id="new-create" value="create" class="primary">Start session</button>
+      </menu>
+    </form>
+  </dialog>
+  <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+# Claude Deck
+
+Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions in one window: a side panel lists them, a click resumes one, and you can watch up to four side by side.
+
+- **Side panel** grouped by project folder, each session with its own colour
+- **Status at a glance**: blue = working · green = idle · orange = finished while you were elsewhere · hollow = not started
+- **Split view**: Ctrl+click (or ⧉) to show a session beside the current one, up to 4 (2 side by side, 3 = one tall + two stacked, 4 = 2×2)
+- **New sessions** from the app (`+`, or the `+` on a folder heading), saved so they resume next time
+- Sessions start only when you open them (or **Start all**); closing the window ends them — Claude keeps the conversations
+
+## Install
+
+Download from the [Releases](../../releases) page.
+
+| System | File |
+|---|---|
+| Windows 10 / 11 (64-bit) | `Claude-Deck-Setup-x.y.z.exe` (installer) or `Claude-Deck-Portable-x.y.z.exe` (no install) |
+| Linux, any distro (Ubuntu 20.04+, Debian 11+, Fedora…) | `Claude-Deck-x.y.z-x86_64.AppImage` — `chmod +x` it and run |
+| Debian / Ubuntu | `claude-deck_x.y.z_amd64.deb` — `sudo apt install ./claude-deck_*.deb` |
+
+You need Claude Code installed and signed in (`claude` works in a terminal). Windows 7 / 8 / 8.1 are not supported by Electron or by Claude Code.
+
+## Your session list
+
+`~/.config/claude-workspace/sessions.conf` (on Windows `C:\Users\<you>\.config\claude-workspace\sessions.conf`). The `+` button and **Edit list** manage it for you; by hand it is one session per line:
+
+```
+# Title            | folder        | session id
+API: auth refactor | ~/code/api    | 4f9c2a1e-…
+Web: landing page  | ~/code/web    | latest
+```
+
+`latest` resumes the most recent session in that folder (`claude --continue`). Text before `:` in a title is dropped in the side panel, since sessions are already grouped by folder. A new session gets an id up front and starts with `claude --session-id <id> -n <title>`; afterwards it resumes with `--resume <id>`.
+
+To find a session id: run `claude --resume` in the folder, or look in `~/.claude/projects/<folder>/` — each `<id>.jsonl` is one session.
+
+## Keys
+
+| | |
+|---|---|
+| Ctrl+1…9 | go to session 1…9 |
+| Ctrl+Shift+1…9 / Ctrl+click | open beside the current one |
+| Ctrl+Tab / Ctrl+Shift+Tab | next / previous session |
+| Ctrl+Shift+N | new session |
+| Ctrl+Shift+W | close the focused pane (the session keeps running) |
+| Ctrl+Shift+C / V | copy / paste |
+
+## Develop
+
+```sh
+npm ci
+npm start                 # run from source
+npm run dist:linux        # AppImage + deb into dist/
+npm run dist:win          # on Windows: installer + portable exe
+```
+
+Node 22. `node-pty` (the terminal) is a native module built against Node's stable N-API, so the build `npm ci` produces runs in Electron as is — no electron-rebuild step (which also fails with the g++ 9 of Ubuntu 20.04).
+
+`CLAUDE_DECK_SELFTEST=1` starts the first listed session headless, prints its output and exits; CI uses it to check the packaged app on both systems. `CLAUDE_WORKSPACE_CONF` and `CLAUDE_DECK_CLAUDE` override the list file and the `claude` binary.
+
+### Releases
+
+CI (`.github/workflows/build.yml`) builds and self-tests every push on Linux and Windows. Push a tag to publish a release:
+
+```sh
+npm version patch         # bumps package.json and tags vX.Y.Z
+git push --follow-tags
+```
+
+Linux builds run in a Debian 11 container, so the app needs only glibc ≤ 2.31; `npm run check-glibc` enforces that for the native module.

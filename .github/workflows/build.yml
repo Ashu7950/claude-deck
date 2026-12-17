@@ -1,0 +1,109 @@
+name: build
+
+# Every push: build + self-test on Linux and Windows, keep the packages as artifacts.
+# Tag vX.Y.Z: also publish them as a GitHub Release.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # Debian 11 (glibc 2.31): what we build against is the oldest glibc we run on,
+    # so the app works on Ubuntu 20.04+ / Debian 11+.
+    container: node:22-bullseye
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: apt-get update && apt-get install -y --no-install-recommends xvfb xauth libgtk-3-0 libnss3 libxss1 libasound2 libgbm1 file binutils
+
+      - run: npm ci
+
+      - name: Check glibc floor of the native module
+        run: npm run check-glibc
+
+      - name: Build AppImage + deb
+        run: npx electron-builder --linux --publish never
+
+      - name: Self-test the packaged app
+        run: |
+          mkdir -p "/tmp/deck test/proj"
+          printf '#!/bin/sh\necho "fake claude: $*"\nsleep 30\n' > "/tmp/deck test/fake claude"
+          chmod +x "/tmp/deck test/fake claude"
+          echo "Test | /tmp/deck test/proj | 00000000-0000-4000-8000-000000000000" > /tmp/deck-test.conf
+          CLAUDE_DECK_SELFTEST=1 CLAUDE_DECK_SELFTEST_OUT=/tmp/selftest.txt \
+          CLAUDE_WORKSPACE_CONF=/tmp/deck-test.conf CLAUDE_DECK_CLAUDE="/tmp/deck test/fake claude" \
+            xvfb-run -a dist/linux-unpacked/claude-deck --no-sandbox || true
+          cat /tmp/selftest.txt
+          grep -q "fake claude: --session-id 00000000-0000-4000-8000-000000000000" /tmp/selftest.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - name: Build installer + portable exe
+        run: npx electron-builder --win --publish never
+
+      - name: Self-test the packaged app
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'deck test'
+          New-Item -ItemType Directory -Force -Path (Join-Path $dir 'proj') | Out-Null
+          $fake = Join-Path $dir 'fake claude.cmd'
+          Set-Content -Path $fake -Value "@echo fake claude: %*`r`n@ping -n 30 127.0.0.1 >nul"
+          $conf = Join-Path $env:RUNNER_TEMP 'deck-test.conf'
+          Set-Content -Path $conf -Value "Test | $(Join-Path $dir 'proj') | 00000000-0000-4000-8000-000000000000"
+          $out = Join-Path $env:RUNNER_TEMP 'selftest.txt'
+          $env:CLAUDE_DECK_SELFTEST = '1'
+          $env:CLAUDE_DECK_SELFTEST_OUT = $out
+          $env:CLAUDE_WORKSPACE_CONF = $conf
+          $env:CLAUDE_DECK_CLAUDE = $fake
+          $p = Start-Process -FilePath 'dist\win-unpacked\claude-deck.exe' -PassThru -Wait
+          Get-Content $out
+          if (-not (Select-String -Path $out -Pattern 'fake claude: --session-id 00000000-0000-4000-8000-000000000000' -Quiet)) { throw 'self-test failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*Setup*.exe
+            dist/*Portable*.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Claude Deck $GITHUB_REF_NAME" --generate-notes

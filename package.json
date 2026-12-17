@@ -1,0 +1,102 @@
+{
+  "name": "claude-deck",
+  "version": "0.1.0",
+  "description": "Side-panel app for your daily Claude Code sessions: resume, split view, status at a glance",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:linux": "electron-builder --linux",
+    "dist:win": "electron-builder --win",
+    "check-glibc": "node scripts/check-glibc.js"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "author": {
+    "name": "Ashu7950",
+    "email": "Ashu7950@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/Ashu7950/claude-deck",
+  "build": {
+    "appId": "io.github.ashu7950.claudedeck",
+    "productName": "Claude Deck",
+    "executableName": "claude-deck",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "index.html",
+      "style.css",
+      "icon.svg",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
+    "npmRebuild": false,
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "icon": "build/icon.png",
+      "synopsis": "Your Claude Code sessions in one window",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "claude-deck",
+          "Keywords": "claude;sessions;terminal;"
+        }
+      },
+      "maintainer": "Ashu7950 <Ashu7950@users.noreply.github.com>"
+    },
+    "deb": {
+      "depends": [
+        "libnss3",
+        "libgtk-3-0",
+        "libxss1",
+        "libasound2"
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Claude-Deck-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Claude-Deck-Portable-${version}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "Claude-Deck-${version}-x86_64.${ext}"
+    }
+  }
+}

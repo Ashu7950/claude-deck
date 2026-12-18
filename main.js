@@ -42,12 +42,59 @@ const IS_WIN = process.platform === 'win32';
 const CONF = process.env.CLAUDE_WORKSPACE_CONF
   || path.join(HOME, '.config', 'claude-workspace', 'sessions.conf');
 
-// Claude stores sessions under ~/.claude/projects/<folder path with every
+// "~" or "~/x" or "~\\x" -> absolute path, and back
+const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, HOME);
+const tilde = (p) => (p === HOME ? '~' : p.startsWith(HOME + path.sep) ? `~${p.slice(HOME.length)}` : p);
+
+// ---- Claude accounts ------------------------------------------------------------
+// Each Claude account lives in its own config folder: ~/.claude by default, others
+// through CLAUDE_CONFIG_DIR (commonly ~/.claude-work, ~/.claude-personal…). A
+// session only exists in its own account's folder and must be resumed with it.
+const NATIVE_CONFIG = path.join(HOME, '.claude');
+const ENV_CONFIG = process.env.CLAUDE_CONFIG_DIR ? path.resolve(expandHome(process.env.CLAUDE_CONFIG_DIR)) : '';
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+let accounts = [];      // absolute config folders; [0] is the default
+let DEFAULT_ACCOUNT = ENV_CONFIG || NATIVE_CONFIG;
+function findAccounts() {
+  const found = [ENV_CONFIG || NATIVE_CONFIG, NATIVE_CONFIG];
+  try {
+    for (const d of fs.readdirSync(HOME, { withFileTypes: true })) {
+      if (!d.isDirectory() || !/^\.claude[-_.].+/i.test(d.name)) continue;
+      const full = path.join(HOME, d.name);
+      if (['projects', '.claude.json', '.credentials.json', 'settings.json'].some((f) => fs.existsSync(path.join(full, f)))) found.push(full);
+    }
+  } catch { /* unreadable home */ }
+  // Accounts kept somewhere else: CLAUDE_DECK_ACCOUNTS=/path/one:/path/two (; on Windows)
+  for (const p of (process.env.CLAUDE_DECK_ACCOUNTS || '').split(path.delimiter)) if (p.trim()) found.push(path.resolve(expandHome(p.trim())));
+  accounts = [...new Set(found.map((p) => path.resolve(p)))].filter((p, i) => i === 0 || isDir(p));
+  DEFAULT_ACCOUNT = accounts[0];
+  return accounts;
+}
+findAccounts();
+const accountName = (a) => (a === NATIVE_CONFIG ? 'default' : path.basename(a).replace(/^\.?claude[-_.]?/i, '') || path.basename(a));
+const emailCache = new Map(); // config file -> { mtimeMs, email }
+function accountEmail(a) {
+  const file = a === NATIVE_CONFIG ? path.join(HOME, '.claude.json') : path.join(a, '.claude.json');
+  try {
+    const { mtimeMs } = fs.statSync(file);
+    const c = emailCache.get(file);
+    if (c && c.mtimeMs === mtimeMs) return c.email;
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const email = (j.oauthAccount && j.oauthAccount.emailAddress) || '';
+    emailCache.set(file, { mtimeMs, email });
+    return email;
+  } catch { return ''; }
+}
+// The environment that makes `claude` use account `a`.
+function accountEnv(env, a) {
+  if (a === NATIVE_CONFIG) delete env.CLAUDE_CONFIG_DIR; else env.CLAUDE_CONFIG_DIR = a;
+  return env;
+}
+
+// Claude stores sessions under <account>/projects/<folder path with every
 // non-alphanumeric character turned into ->, e.g. /home/me/app.io -> -home-me-app-io,
 // C:\\Users\\me\\app -> C--Users-me-app.
-const projectStore = (dir) => path.join(HOME, '.claude', 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
-// "~" or "~/x" or "~\\x" -> absolute path
-const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, HOME);
+const projectStore = (dir, account = DEFAULT_ACCOUNT) => path.join(account, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
 
 function findClaude() {
   if (process.env.CLAUDE_DECK_CLAUDE) return process.env.CLAUDE_DECK_CLAUDE; // for testing
@@ -63,28 +110,32 @@ const CLAUDE = findClaude();
 const shq = IS_WIN
   ? (v) => `"${String(v).replace(/["%^&|<>]/g, ' ')}"`
   : (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
-const sessionFile = (dir, sid) => path.join(projectStore(dir), `${sid}.jsonl`);
+const sessionFile = (dir, sid, account = DEFAULT_ACCOUNT) => path.join(projectStore(dir, account), `${sid}.jsonl`);
+const accountOf = (dir, sid) => accounts.find((a) => fs.existsSync(sessionFile(dir, sid, a)));
 
-// "Title | folder | session-id" per line; # starts a comment.
+// "Title | folder | session-id [| account folder]" per line; # starts a comment.
+// Without an account the session's own file decides it (whichever account has it).
 function readSessions() {
   if (!fs.existsSync(CONF)) return [];
   const out = [];
   fs.readFileSync(CONF, 'utf8').split('\n').forEach((raw, i) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
-    const [title, folder, sid] = line.split('|').map((s) => (s || '').trim());
+    const [title, folder, sid, acct] = line.split('|').map((s) => (s || '').trim());
     if (!title || !folder) return;
     const dir = expandHome(folder);
     const id = sid || 'latest';
     let exists = fs.existsSync(dir);
+    const account = acct ? path.resolve(expandHome(acct)) : (id !== 'latest' && accountOf(dir, id)) || DEFAULT_ACCOUNT;
+    if (acct && !accounts.includes(account) && isDir(account)) accounts.push(account);
     let missingSession = false;
     if (exists && id !== 'latest') {
-      missingSession = !fs.existsSync(sessionFile(dir, id));
+      missingSession = !fs.existsSync(sessionFile(dir, id, account));
     }
     // Keyed by folder + id (not line number), so editing the file keeps running sessions attached.
     const key = `${dir}|${id}`;
     if (out.some((o) => o.key === key)) return; // same session listed twice: show it once
-    out.push({ key, title, folder, dir, sid: id, exists, missingSession });
+    out.push({ key, title, folder, dir, sid: id, exists, missingSession, account, accountField: acct || '' });
   });
   return out;
 }
@@ -95,7 +146,6 @@ function readSessions() {
 // "custom-title" from /rename, else the last "ai-title"), else the first prompt.
 const RECENT_DAYS = Number(process.env.CLAUDE_DECK_RECENT_DAYS || 7);
 const RECENT_MAX = 20;
-const PROJECTS = path.join(HOME, '.claude', 'projects');
 const metaCache = new Map(); // file -> { mtimeMs, meta }
 
 function readMeta(file) {
@@ -123,18 +173,21 @@ function discoverSessions(pinned) {
   const pinnedIds = new Set(pinned.map((p) => p.sid));
   const since = Date.now() - RECENT_DAYS * 86400e3;
   const found = [];
-  let dirs = [];
-  try { dirs = fs.readdirSync(PROJECTS, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
-  for (const d of dirs) {
-    let files = [];
-    try { files = fs.readdirSync(path.join(PROJECTS, d.name)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
-    for (const f of files) {
-      const sid = f.slice(0, -6);
-      if (pinnedIds.has(sid)) continue;
-      const file = path.join(PROJECTS, d.name, f);
-      let st; try { st = fs.statSync(file); } catch { continue; }
-      if (st.mtimeMs < since) continue;
-      found.push({ file, sid, mtimeMs: st.mtimeMs });
+  for (const account of accounts) {
+    const PROJECTS = path.join(account, 'projects');
+    let dirs = [];
+    try { dirs = fs.readdirSync(PROJECTS, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { continue; }
+    for (const d of dirs) {
+      let files = [];
+      try { files = fs.readdirSync(path.join(PROJECTS, d.name)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+      for (const f of files) {
+        const sid = f.slice(0, -6);
+        if (pinnedIds.has(sid)) continue;
+        const file = path.join(PROJECTS, d.name, f);
+        let st; try { st = fs.statSync(file); } catch { continue; }
+        if (st.mtimeMs < since) continue;
+        found.push({ file, sid, mtimeMs: st.mtimeMs, account });
+      }
     }
   }
   found.sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -148,10 +201,10 @@ function discoverSessions(pinned) {
     }
     const { cwd, title, hasPrompt } = c.meta;
     if (!cwd || !hasPrompt) continue; // empty sessions (opened and closed) are noise
-    const folder = cwd === HOME ? '~' : cwd.startsWith(HOME + path.sep) ? `~${cwd.slice(HOME.length)}` : cwd;
     out.push({
-      key: `${cwd}|${f.sid}`, title: title || f.sid.slice(0, 8), folder, dir: cwd, sid: f.sid,
+      key: `${cwd}|${f.sid}`, title: title || f.sid.slice(0, 8), folder: tilde(cwd), dir: cwd, sid: f.sid,
       exists: fs.existsSync(cwd), missingSession: false, recent: true, mtimeMs: f.mtimeMs,
+      account: f.account, accountField: '',
     });
   }
   return out;
@@ -177,12 +230,13 @@ function startSession(key, cols, rows) {
   // conversation yet (just created here) -> start a new one under that id.
   let resume;
   if (s.sid === 'latest') resume = '--continue';
-  else if (fs.existsSync(sessionFile(s.dir, s.sid))) resume = `--resume ${shq(s.sid)}`;
+  else if (fs.existsSync(sessionFile(s.dir, s.sid, s.account))) resume = `--resume ${shq(s.sid)}`;
   else resume = `--session-id ${shq(s.sid)} -n ${shq(s.title.replace(/^[^:]{1,20}:\s*/, ''))}`;
   // Interactive bash so the user's profile (nvm, PATH…) is loaded; stay in a
   // shell after Claude exits so the tab is still useful.
   const claudeCmd = `${shq(CLAUDE)} ${resume}`;
-  const env = { ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'claude-deck' };
+  // Run Claude as the account that owns this session.
+  const env = accountEnv({ ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'claude-deck' }, s.account || DEFAULT_ACCOUNT);
   let file; let args;
   if (IS_WIN) {
     // cmd /k keeps a prompt open in the folder after Claude exits. Passed as one
@@ -221,13 +275,15 @@ function stopSession(key) {
 }
 
 ipcMain.handle('sessions:list', () => {
+  findAccounts();
   const pinned = readSessions();
   const recent = discoverSessions(pinned).filter((r) => !pinned.some((p) => p.key === r.key));
   // Keep a running session visible even after it ages out of "recent".
   const keep = sessions.filter((s) => s.recent && ptys.has(s.key)
     && !recent.some((r) => r.key === s.key) && !pinned.some((p) => p.key === s.key || p.sid === s.sid));
   sessions = [...pinned, ...recent, ...keep];
-  return { sessions, conf: CONF, running: [...ptys.keys()], recentDays: RECENT_DAYS };
+  const accountList = accounts.map((a) => ({ dir: a, label: tilde(a), name: accountName(a), email: accountEmail(a), isDefault: a === DEFAULT_ACCOUNT }));
+  return { sessions, accounts: accountList, conf: CONF, running: [...ptys.keys()], recentDays: RECENT_DAYS };
 });
 
 // Pin a discovered session: append it to the list file.
@@ -238,7 +294,8 @@ ipcMain.handle('session:pin', (_e, { key }) => {
   const title = String(s.title).replace(/[|\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
   fs.mkdirSync(path.dirname(CONF), { recursive: true });
   const prev = fs.existsSync(CONF) ? fs.readFileSync(CONF, 'utf8') : '';
-  fs.appendFileSync(CONF, `${prev && !prev.endsWith('\n') ? '\n' : ''}${title} | ${s.folder} | ${s.sid}\n`);
+  const acct = s.account && s.account !== DEFAULT_ACCOUNT ? ` | ${tilde(s.account)}` : '';
+  fs.appendFileSync(CONF, `${prev && !prev.endsWith('\n') ? '\n' : ''}${title} | ${s.folder} | ${s.sid}${acct}\n`);
   return { key };
 });
 ipcMain.handle('pty:start', (_e, { key, cols, rows }) => startSession(key, cols, rows));
@@ -249,16 +306,18 @@ ipcMain.on('pty:resize', (_e, { key, cols, rows }) => {
   if (p && cols > 0 && rows > 0) { try { p.resize(cols, rows); } catch { /* exited */ } }
 });
 // New session: pick an id now and save the entry, so it resumes like any other next time.
-ipcMain.handle('session:create', (_e, { title, dir }) => {
+ipcMain.handle('session:create', (_e, { title, dir, account }) => {
   title = String(title || '').replace(/[|\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
   dir = expandHome(String(dir || '').trim());
   if (!title) return { error: 'Give the session a title.' };
   if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { error: 'That folder does not exist.' };
+  if (account && !accounts.includes(account)) return { error: 'That Claude account was not found.' };
   const sid = crypto.randomUUID();
-  const folder = dir === HOME ? '~' : dir.startsWith(HOME + path.sep) ? `~${dir.slice(HOME.length)}` : dir;
+  const folder = tilde(dir);
+  const acct = account && account !== DEFAULT_ACCOUNT ? ` | ${tilde(account)}` : '';
   fs.mkdirSync(path.dirname(CONF), { recursive: true });
   const prev = fs.existsSync(CONF) ? fs.readFileSync(CONF, 'utf8') : '';
-  fs.appendFileSync(CONF, `${prev && !prev.endsWith('\n') ? '\n' : ''}${title} | ${folder} | ${sid}\n`);
+  fs.appendFileSync(CONF, `${prev && !prev.endsWith('\n') ? '\n' : ''}${title} | ${folder} | ${sid}${acct}\n`);
   return { key: `${dir}|${sid}` };
 });
 ipcMain.handle('folder:pick', async (_e, { start }) => {
@@ -283,9 +342,9 @@ ipcMain.handle('list:save', (_e, { entries }) => {
   for (; i < lines.length && (lines[i].trim().startsWith('#') || !lines[i].trim()); i++) head.push(lines[i]);
   const otherComments = lines.slice(i).filter((l) => l.trim().startsWith('#'));
   const body = entries
-    .map((e) => ({ title: clean(e.title), folder: clean(e.folder), sid: clean(e.sid) }))
+    .map((e) => ({ title: clean(e.title), folder: clean(e.folder), sid: clean(e.sid), account: clean(e.account) }))
     .filter((e) => e.title && e.folder && e.sid)
-    .map((e) => `${e.title} | ${e.folder} | ${e.sid}`);
+    .map((e) => `${e.title} | ${e.folder} | ${e.sid}${e.account ? ` | ${e.account}` : ''}`);
   while (head.length && !head[head.length - 1].trim()) head.pop();
   const out = [...head, ...(head.length ? [''] : []), ...body, ...(otherComments.length ? ['', ...otherComments] : [])].join('\n') + '\n';
   fs.mkdirSync(path.dirname(CONF), { recursive: true });
@@ -436,8 +495,8 @@ ipcMain.handle('git:status', async (_e, { dirs }) => {
 // ---- context usage per session ---------------------------------------------------
 // The last assistant message in a session file carries the token usage of that
 // turn; input + cache tokens ≈ how full the context window is.
-function readUsage(dir, sid) {
-  const file = sessionFile(dir, sid);
+function readUsage(dir, sid, account) {
+  const file = sessionFile(dir, sid, account);
   let fd;
   try {
     const size = fs.statSync(file).size;
@@ -472,7 +531,7 @@ ipcMain.handle('session:usage', (_e, { keys }) => {
   for (const k of keys || []) {
     const s = sessions.find((x) => x.key === k);
     if (!s || s.sid === 'latest') continue;
-    const u = readUsage(s.dir, s.sid);
+    const u = readUsage(s.dir, s.sid, s.account);
     if (u) { raw[k] = u; maxSeen.set(u.model, Math.max(maxSeen.get(u.model) || 0, u.used)); }
   }
   const out = {};
@@ -574,7 +633,7 @@ function selfTest() {
 
 app.setName('Claude Deck');
 log(`start v${app.getVersion()} electron ${process.versions.electron} ${process.platform} ${os.release()} ${process.arch}`
-  + ` | claude=${CLAUDE} | list=${CONF} | terminal module ${pty ? 'loaded' : `FAILED: ${ptyError && ptyError.stack}`}`);
+  + ` | claude=${CLAUDE} | accounts=${accounts.join(',')} | list=${CONF} | terminal module ${pty ? 'loaded' : `FAILED: ${ptyError && ptyError.stack}`}`);
 app.on('child-process-gone', (_e, d) => log('child process gone:', JSON.stringify(d)));
 // One Claude Deck at a time: launching it again brings the running one forward.
 if (!TEST_MODE && !app.requestSingleInstanceLock()) {

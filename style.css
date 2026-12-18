@@ -222,3 +222,10 @@ dialog .lbtn:last-child:hover { color: #e88; }
 #side-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
 #side-resize:hover::after, body.resizing #side-resize::after { background: var(--busy); }
 body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
+
+/* ---- account tag (only when there are several Claude accounts) ----------------- */
+.acct { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: 4px;
+  font-size: 10.5px; line-height: 16px; color: #b9c3d0; background: rgba(140,160,190,.14); }
+.acct.default { color: var(--muted); background: rgba(255,255,255,.06); }
+.meta .acct { display: inline; padding: 0 4px; }
+#new-account-row[hidden] { display: none; }

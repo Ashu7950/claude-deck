@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('deck', {
   getPrompts: () => ipcRenderer.invoke('prompts:get'),
   savePrompts: (prompts) => ipcRenderer.invoke('prompts:save', { prompts }),
   pin: (key) => ipcRenderer.invoke('session:pin', { key }),
-  create: (title, dir) => ipcRenderer.invoke('session:create', { title, dir }),
+  create: (title, dir, account) => ipcRenderer.invoke('session:create', { title, dir, account }),
   pickFolder: (start) => ipcRenderer.invoke('folder:pick', { start }),
   onData: (fn) => ipcRenderer.on('pty:data', (_e, m) => fn(m)),
   onExit: (fn) => ipcRenderer.on('pty:exit', (_e, m) => fn(m)),

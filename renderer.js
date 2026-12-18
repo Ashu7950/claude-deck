@@ -205,10 +205,26 @@ function renderItem(key) {
   const canStop = !!(v && (v.state === 'busy' || v.state === 'ready'));
   li.className = `item ${st.cls}${key === activeKey ? ' active' : ''}${isShown(key) ? ' shown' : ''}${canStop ? ' can-stop' : ''}`;
   li.querySelector('.dot').title = st.label;
-  li.title = `${s.title}\n${s.folder}\n${st.label}\nCtrl+click: open beside`;
+  li.title = `${s.title}\n${s.folder}${multiAccount() ? `\nAccount: ${accountText(s)}` : ''}\n${st.label}\nCtrl+click: open beside`;
   const pane = views.get(key)?.pane;
   if (pane && !pane.hidden) pane.querySelector('.pane-head').className = `pane-head ${st.cls}`;
   updateAttention();
+}
+
+// ---- Claude accounts -------------------------------------------------------------
+// Only shown when there's more than one; each session runs as its own account.
+let accounts = []; // [{ dir, label, name, email, isDefault }]
+const multiAccount = () => accounts.length > 1;
+const accountOfS = (s) => accounts.find((a) => a.dir === s.account);
+const accountText = (s) => { const a = accountOfS(s); return a ? `${a.name}${a.email ? ` (${a.email})` : ''}` : ''; };
+function accountTag(s) {
+  const a = accountOfS(s);
+  if (!multiAccount() || !a) return null;
+  const t = document.createElement('span');
+  t.className = `acct${a.isDefault ? ' default' : ''}`;
+  t.textContent = a.name;
+  t.title = `Claude account: ${accountText(s)}\n${a.label}`;
+  return t;
 }
 
 let ordered = [];          // sessions in sidebar order (what Ctrl+1…9 / Ctrl+Tab follow)
@@ -243,10 +259,13 @@ function makeItem(s, n) {
   beside.title = 'Open beside (Ctrl+click)';
   beside.addEventListener('click', (e) => { e.stopPropagation(); select(s.key, true); });
   const parts = [dot, name];
+  const tag = accountTag(s);
+  if (tag && !s.recent) parts.push(tag);
   if (s.recent) {
     const meta = document.createElement('span'); meta.className = 'meta';
     const where = s.folder === '~' ? 'home' : s.folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
     meta.textContent = `${where} · ${ago(s.mtimeMs)}`;
+    if (tag) meta.prepend(tag, ' · ');
     if (activeElsewhere(s)) {
       const warn = document.createElement('span'); warn.className = 'elsewhere'; warn.textContent = ' · active elsewhere?';
       meta.append(warn);
@@ -708,7 +727,8 @@ function renderRows(focusIndex) {
     const input = document.createElement('input');
     input.value = e.title; input.maxLength = 80; input.setAttribute('aria-label', 'Title');
     input.addEventListener('input', () => { e.title = input.value; });
-    const where = document.createElement('span'); where.className = 'lfolder'; where.textContent = e.folder; where.title = e.folder;
+    const where = document.createElement('span'); where.className = 'lfolder';
+    where.textContent = e.acct ? `${e.folder} · ${e.acct} account` : e.folder; where.title = where.textContent;
     text.append(input, where);
     const btn = (label, title, fn, disabled) => {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'lbtn'; b.textContent = label; b.title = title;
@@ -726,7 +746,7 @@ function renderRows(focusIndex) {
 
 document.getElementById('edit').addEventListener('click', () => {
   if (listDlg.open) return;
-  draft = sessions.filter((s) => !s.recent).map((s) => ({ title: s.title, folder: s.folder, sid: s.sid, hue: s.hue }));
+  draft = sessions.filter((s) => !s.recent).map((s) => ({ title: s.title, folder: s.folder, sid: s.sid, hue: s.hue, account: s.accountField, acct: multiAccount() ? accountOfS(s)?.name : '' }));
   renderRows();
   listDlg.showModal();
   rowsEl.querySelector('input')?.focus();
@@ -736,7 +756,7 @@ document.getElementById('list-form').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'save') return;
   e.preventDefault();
   if (draft.some((d) => !d.title.trim())) { rowsEl.querySelector('input:placeholder-shown, input')?.focus(); return; }
-  const res = await deck.saveList(draft.map(({ title, folder, sid }) => ({ title, folder, sid })));
+  const res = await deck.saveList(draft.map(({ title, folder, sid, account }) => ({ title, folder, sid, account })));
   if (res?.error) return;
   listDlg.close();
   load();
@@ -757,6 +777,8 @@ const dlg = document.getElementById('new-dialog');
 const titleIn = document.getElementById('new-title');
 const folderSel = document.getElementById('new-folder');
 const errEl = document.getElementById('new-error');
+const acctRow = document.getElementById('new-account-row');
+const acctSel = document.getElementById('new-account');
 
 function addFolderOption(dir, label, select) {
   let opt = [...folderSel.options].find((o) => o.value === dir);
@@ -780,6 +802,11 @@ function openNewDialog(presetDir) {
   const current = sessions.find((s) => s.key === activeKey);
   const preset = presetDir || current?.dir || sessions.find((s) => s.exists)?.dir;
   if (preset) folderSel.value = preset;
+  acctRow.hidden = !multiAccount();
+  acctSel.textContent = '';
+  for (const a of accounts) acctSel.add(new Option(`${a.name}${a.email ? ` — ${a.email}` : ''}${a.isDefault ? '  (default)' : ''}`, a.dir));
+  // Same account as the session you're in, else the default.
+  acctSel.value = (current && current.account) || accounts.find((a) => a.isDefault)?.dir || '';
   titleIn.value = '';
   errEl.hidden = true;
   dlg.showModal();
@@ -804,7 +831,7 @@ document.getElementById('new-form').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'create') return; // Cancel / Esc just close
   e.preventDefault();
   if (folderSel.value === '__browse' || !folderSel.value) { errEl.textContent = 'Pick a folder.'; errEl.hidden = false; return; }
-  const res = await deck.create(titleIn.value, folderSel.value);
+  const res = await deck.create(titleIn.value, folderSel.value, multiAccount() ? acctSel.value : undefined);
   if (res.error) { errEl.textContent = res.error; errEl.hidden = false; return; }
   dlg.close();
   await load();
@@ -819,6 +846,7 @@ async function load() {
     if (!keys.has(k) && v.state !== 'busy' && v.state !== 'ready') { v.term.dispose(); v.pane.remove(); views.delete(k); }
   }
   sessions = res.sessions;
+  accounts = res.accounts || [];
   recentDays = res.recentDays || recentDays;
   assignColours(sessions);
   for (const s of sessions) { const v = views.get(s.key); if (v) tint(v.pane, s); }

@@ -11,6 +11,7 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Restore last workspace**: the Deck remembers which sessions were running and your pane layout; on the next launch one click brings them all back
 - **Quick switcher**: Ctrl+Shift+K (or 🔍), type a few letters, Enter (Shift+Enter opens it beside)
 - **Git branch** on each project heading
+- **Several Claude accounts**: if you keep accounts in separate config folders (`~/.claude`, `~/.claude-work`… used through `CLAUDE_CONFIG_DIR`), the Deck finds them all, lists sessions from every account, starts each one as its own account, and asks which account a new session should use. Each session shows a small account tag. Folders elsewhere: set `CLAUDE_DECK_ACCOUNTS` to a list of paths
 - **Resizable sidebar**: drag its right edge (180–520 px, remembered); double-click the edge to reset
 - **Context meter** on each pane: how full the session's context window is; amber from 70 %, red from 90 % — time to `/compact`
 - **Saved prompts**: ⚡ on a pane or Alt+1…9 inserts one into Claude's prompt — it's never sent until you press Enter. Edit them from ⚡ → *Edit prompts…* (stored in `prompts.json` next to `sessions.conf`)
@@ -42,6 +43,8 @@ Web: landing page  | ~/code/web    | latest
 `latest` resumes the most recent session in that folder (`claude --continue`). Text before `:` in a title is dropped in the side panel, since sessions are already grouped by folder. A new session gets an id up front and starts with `claude --session-id <id> -n <title>`; afterwards it resumes with `--resume <id>`.
 
 To find a session id: run `claude --resume` in the folder, or look in `~/.claude/projects/<folder>/` — each `<id>.jsonl` is one session.
+
+In `sessions.conf` a 4th field names the account folder, e.g. `Fix login | ~/app | <id> | ~/.claude-work`. Without it, the account that has the session's file is used.
 
 ## Keys
 

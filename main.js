@@ -539,6 +539,123 @@ ipcMain.handle('session:usage', (_e, { keys }) => {
   return out;
 });
 
+// ---- open in editor --------------------------------------------------------------
+// The first editor found on PATH; settings.editor (a command) overrides it.
+const EDITORS = [['code', 'VS Code'], ['cursor', 'Cursor'], ['windsurf', 'Windsurf'], ['zed', 'Zed'], ['codium', 'VSCodium'], ['subl', 'Sublime Text'], ['idea', 'IntelliJ IDEA']];
+function onPath(cmd) {
+  const exts = IS_WIN ? ['.cmd', '.exe', '.bat', ''] : [''];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    for (const e of exts) { const f = path.join(dir, cmd + e); if (fs.existsSync(f)) return f; }
+  }
+  if (IS_WIN) { // VS Code's default per-user install isn't always on PATH for GUI apps
+    const f = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd');
+    if (cmd === 'code' && fs.existsSync(f)) return f;
+  }
+  return '';
+}
+let editorCache = null;
+function findEditor() {
+  if (settings.editor) return { cmd: settings.editor, name: path.basename(settings.editor).replace(/\.(cmd|exe|bat)$/i, '') };
+  if (editorCache) return editorCache;
+  for (const [cmd, name] of EDITORS) { const f = onPath(cmd); if (f) return (editorCache = { cmd: f, name, vscodeLike: ['code', 'cursor', 'windsurf', 'codium'].includes(cmd) }); }
+  return (editorCache = { cmd: '', name: '' });
+}
+function openInEditor(target, line) {
+  const ed = findEditor();
+  if (!ed.cmd) { shell.openPath(target); return { opened: 'file manager' }; }
+  // VS Code-like editors: open the folder (and the file at a line) in one window.
+  const args = ed.vscodeLike && line ? ['-g', `${target}:${line}`] : [target];
+  const child = require('child_process').spawn(ed.cmd, args, { detached: true, stdio: 'ignore', shell: IS_WIN, windowsHide: true });
+  child.on('error', (e) => { log('editor failed:', e.message); shell.openPath(target); });
+  child.unref();
+  return { opened: ed.name };
+}
+ipcMain.handle('editor:info', () => findEditor().name);
+ipcMain.handle('editor:open', (_e, { key, file, line }) => {
+  const s = sessions.find((x) => x.key === key);
+  if (file) return openInEditor(file, line);
+  if (!s || !s.exists) return { error: 'Folder not found.' };
+  return openInEditor(s.dir);
+});
+
+// ---- changes made by a session -----------------------------------------------------
+// Files the session edited with Claude's edit tools (from its session file), plus
+// other uncommitted changes in the same git repos — those may come from this
+// session's shell commands or from other sessions, so they're listed separately.
+const run = (cmd, args, opts = {}) => new Promise((resolve) => {
+  execFile(cmd, args, { timeout: 8000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...opts }, (err, out) => resolve(err && !out ? null : String(out)));
+});
+async function repoRoot(dir) {
+  const out = await run('git', ['-C', dir, 'rev-parse', '--show-toplevel']);
+  return out ? path.resolve(out.trim()) : '';
+}
+function editedFiles(s) {
+  const file = sessionFile(s.dir, s.sid, s.account);
+  let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const out = new Map(); // path -> edit count
+  const re = /"name":"(?:Edit|Write|MultiEdit|NotebookEdit)","input":\{"(?:file_path|notebook_path)":"((?:[^"\\]|\\.)*)"/g;
+  for (const m of text.matchAll(re)) {
+    let f; try { f = JSON.parse(`"${m[1]}"`); } catch { continue; }
+    f = path.resolve(s.dir, f);
+    out.set(f, (out.get(f) || 0) + 1);
+  }
+  return [...out.entries()].map(([f, edits]) => ({ file: f, edits }));
+}
+const STATUS = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', '?': 'new', U: 'conflict' };
+ipcMain.handle('session:changes', async (_e, { key }) => {
+  const s = sessions.find((x) => x.key === key);
+  if (!s) return { error: 'Session not found.' };
+  const edited = editedFiles(s);
+  const roots = new Map(); // dir -> root
+  const rootOf = async (d) => { if (!roots.has(d)) roots.set(d, await repoRoot(d)); return roots.get(d); };
+  const mainRoot = s.exists ? await rootOf(s.dir) : '';
+  const status = new Map(); // root -> Map(abs path -> code)
+  const statusOf = async (root) => {
+    if (status.has(root)) return status.get(root);
+    const m = new Map();
+    const out = await run('git', ['-C', root, 'status', '--porcelain=v1', '-uall', '-z']);
+    const parts = (out || '').split('\0');
+    for (let i = 0; i < parts.length; i++) {
+      const e = parts[i]; if (e.length < 4) continue;
+      const code = (e[0] !== ' ' && e[0] !== '?' ? e[0] : e[1]) || '?';
+      m.set(path.resolve(root, e.slice(3)), code === '?' ? '?' : code);
+      if (e[0] === 'R' || e[0] === 'C') i++; // rename: next entry is the old name
+    }
+    status.set(root, m);
+    return m;
+  };
+  const files = [];
+  for (const { file, edits } of edited) {
+    const root = await rootOf(fs.existsSync(path.dirname(file)) ? path.dirname(file) : s.dir);
+    let st = 'not in git';
+    if (root) { const c = (await statusOf(root)).get(file); st = c ? STATUS[c] || 'changed' : fs.existsSync(file) ? 'no uncommitted changes' : 'deleted'; }
+    files.push({ file, rel: root ? path.relative(root, file) : tilde(file), repo: root ? path.basename(root) : '', edits, status: st, bySession: true });
+  }
+  const mine = new Set(files.map((f) => f.file));
+  if (mainRoot) {
+    for (const [file, c] of await statusOf(mainRoot)) {
+      if (!mine.has(file)) files.push({ file, rel: path.relative(mainRoot, file), repo: path.basename(mainRoot), status: STATUS[c] || 'changed', bySession: false });
+    }
+  }
+  let branch = '';
+  if (mainRoot) branch = ((await run('git', ['-C', mainRoot, 'branch', '--show-current'])) || '').trim();
+  return { files, repo: mainRoot ? path.basename(mainRoot) : '', repoDir: mainRoot, branch, editor: findEditor().name };
+});
+ipcMain.handle('changes:diff', async (_e, { file }) => {
+  const dir = fs.existsSync(path.dirname(file)) ? path.dirname(file) : '';
+  const root = dir ? await repoRoot(dir) : '';
+  if (!root) {
+    try { return { text: fs.readFileSync(file, 'utf8').slice(0, 200000), whole: true }; } catch { return { text: '' }; }
+  }
+  const rel = path.relative(root, file);
+  let text = await run('git', ['-C', root, 'diff', 'HEAD', '--no-color', '--', rel]);
+  if (!text) { // untracked: show it as all-new
+    const tracked = await run('git', ['-C', root, 'ls-files', '--', rel]);
+    if (!tracked || !tracked.trim()) text = await run('git', ['-C', root, 'diff', '--no-index', '--no-color', '--', IS_WIN ? 'NUL' : '/dev/null', rel], { cwd: root });
+  }
+  return { text: (text || '').slice(0, 300000), truncated: (text || '').length > 300000 };
+});
+
 // ---- saved prompts (~/.config/claude-workspace/prompts.json) ------------------
 const PROMPTS = path.join(path.dirname(CONF), 'prompts.json');
 const DEFAULT_PROMPTS = [

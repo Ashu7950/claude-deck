@@ -60,7 +60,13 @@ function viewFor(key) {
   const hprompt = document.createElement('button'); hprompt.className = 'pane-btn'; hprompt.textContent = '⚡';
   hprompt.title = 'Saved prompts (inserted, not sent)';
   hprompt.addEventListener('click', (e) => { e.stopPropagation(); openPromptMenu(key, hprompt); });
-  head.append(hdot, htitle, hctx, hprompt, hclose);
+  const hchanges = document.createElement('button'); hchanges.className = 'pane-btn text'; hchanges.textContent = 'Changes';
+  hchanges.title = 'Code changes made by this session';
+  hchanges.addEventListener('click', (e) => { e.stopPropagation(); openChanges(key); });
+  const hcode = document.createElement('button'); hcode.className = 'pane-btn text'; hcode.textContent = 'Open code';
+  hcode.title = 'Open this folder in your code editor';
+  hcode.addEventListener('click', (e) => { e.stopPropagation(); deck.openEditor(key); });
+  head.append(hdot, htitle, hctx, hchanges, hcode, hprompt, hclose);
   const el = document.createElement('div');
   el.className = 'term';
   pane.append(head, el);
@@ -383,6 +389,8 @@ function handleNavKey(e) {
   if (e.shiftKey && e.code === 'KeyN') { openNewDialog(); return true; }
   if (!e.shiftKey && e.code === 'KeyQ') { deck.quit(); return true; }
   if (e.shiftKey && e.code === 'KeyK') { openSwitcher(); return true; }
+  if (e.shiftKey && e.code === 'KeyG' && activeKey) { openChanges(activeKey); return true; }
+  if (e.shiftKey && e.code === 'KeyE' && activeKey) { deck.openEditor(activeKey); return true; }
   if (e.shiftKey && e.code === 'KeyW') { if (shown.length > 1) closePane(activeKey); return true; }
   if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
     const s = ordered[Number(e.code.slice(5)) - 1];
@@ -613,6 +621,117 @@ menuEl.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { btns[(i + 1) % btns.length]?.focus(); e.preventDefault(); }
   if (e.key === 'ArrowUp') { btns[(i - 1 + btns.length) % btns.length]?.focus(); e.preventDefault(); }
 });
+
+// ---- changes made by a session ------------------------------------------------------
+
+const chDlg = document.getElementById('changes-dialog');
+const chList = document.getElementById('ch-files');
+const chDiff = document.getElementById('ch-diff');
+let chKey = null;
+let chSel = null;
+
+function diffHtml(text) {
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const lines = text.replace(/\n+$/, '').split('\n');
+  const out = [];
+  let newLine = 0;
+  for (const l of lines) {
+    if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|similarity|rename )/.test(l)) continue;
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l);
+    if (h) { newLine = Number(h[1]); out.push(`<div class="d-hunk" data-line="${newLine}">${esc(l)}</div>`); continue; }
+    if (l.startsWith('+')) { out.push(`<div class="d-add" data-line="${newLine}"><span class="ln">${newLine}</span>${esc(l)}</div>`); newLine++; }
+    else if (l.startsWith('-')) out.push(`<div class="d-del"><span class="ln"></span>${esc(l)}</div>`);
+    else if (l.startsWith('\\')) out.push(`<div class="d-meta">${esc(l)}</div>`);
+    else if (l.length || newLine) { out.push(`<div class="d-ctx" data-line="${newLine}"><span class="ln">${newLine}</span>${esc(l)}</div>`); newLine++; }
+  }
+  return out.join('');
+}
+
+async function showDiff(f) {
+  chSel = f;
+  chList.querySelectorAll('.ch-file').forEach((li) => li.classList.toggle('sel', li.dataset.file === f.file));
+  document.getElementById('ch-path').textContent = f.rel;
+  document.getElementById('ch-path').title = f.file;
+  chDiff.innerHTML = '<p class="ch-note">Loading…</p>';
+  const res = await deck.diff(f.file);
+  if (chSel !== f) return;
+  if (!res.text || !res.text.trim()) {
+    chDiff.innerHTML = `<p class="ch-note">${f.status === 'no uncommitted changes' ? 'No uncommitted changes — already committed, or changed back.' : f.status === 'deleted' ? 'This file was deleted.' : 'No differences to show.'}</p>`;
+    return;
+  }
+  chDiff.innerHTML = res.whole
+    ? `<p class="ch-note">Not in a git repo — showing the whole file.</p><pre class="d-whole"></pre>`
+    : diffHtml(res.text) + (res.truncated ? '<p class="ch-note">Diff cut short — open the file to see the rest.</p>' : '');
+  if (res.whole) chDiff.querySelector('pre').textContent = res.text;
+  chDiff.scrollTop = 0;
+}
+
+async function openChanges(key) {
+  chKey = key;
+  const s = sessions.find((x) => x.key === key);
+  document.getElementById('ch-title').textContent = `Changes — ${s ? s.title : ''}`;
+  chList.innerHTML = '<li class="ch-note">Loading…</li>';
+  chDiff.textContent = '';
+  document.getElementById('ch-path').textContent = '';
+  if (!chDlg.open) { chDlg.showModal(); chList.focus(); }
+  const res = await deck.changes(key);
+  if (chKey !== key) return;
+  document.getElementById('ch-sub').textContent = res.repo ? `${res.repo}${res.branch ? ` · ${res.branch}` : ''}` : (s ? s.folder : '');
+  const ed = res.editor || 'file manager';
+  document.getElementById('ch-open-folder').textContent = `Open folder in ${ed}`;
+  document.getElementById('ch-open-file').textContent = `Open file in ${ed}`;
+  chList.textContent = '';
+  const mine = (res.files || []).filter((f) => f.bySession);
+  const other = (res.files || []).filter((f) => !f.bySession);
+  const section = (label, hint, items) => {
+    const h = document.createElement('li'); h.className = 'ch-head'; h.textContent = `${label} · ${items.length}`; h.title = hint;
+    chList.appendChild(h);
+    for (const f of items) {
+      const li = document.createElement('li');
+      li.className = `ch-file st-${f.status.replace(/\s+/g, '-')}`;
+      li.dataset.file = f.file;
+      const name = f.rel.split(/[\\/]/).pop();
+      const dir = f.rel.slice(0, f.rel.length - name.length);
+      li.innerHTML = '<span class="ch-name"></span><span class="ch-dir"></span><span class="ch-st"></span>';
+      li.querySelector('.ch-name').textContent = name;
+      li.querySelector('.ch-dir').textContent = dir;
+      li.querySelector('.ch-st').textContent = f.status === 'no uncommitted changes' ? 'committed' : f.status;
+      li.title = `${f.file}\n${f.status}${f.edits ? ` · edited ${f.edits}× by this session` : ''}`;
+      li.addEventListener('click', () => showDiff(f));
+      li.addEventListener('dblclick', () => deck.openEditor(key, f.file));
+      chList.appendChild(li);
+    }
+  };
+  if (mine.length) section('Edited by this session', "Files this session changed with Claude's edit tools", mine);
+  if (other.length) section(mine.length ? 'Other uncommitted changes' : 'Uncommitted changes in this repo',
+    "Changed in this repo but not through this session's edit tools — maybe by its shell commands, by another session, or by you", other);
+  if (!mine.length && !other.length) {
+    chList.innerHTML = `<li class="ch-note">${res.repo ? "No changes: this session hasn't edited files, and the repo has nothing uncommitted." : "This session hasn't edited any files."}</li>`;
+    return;
+  }
+  const first = mine.find((f) => f.status !== 'no uncommitted changes') || other[0] || mine[0];
+  showDiff(first);
+}
+
+document.getElementById('ch-open-folder').addEventListener('click', () => deck.openEditor(chKey));
+document.getElementById('ch-open-file').addEventListener('click', () => {
+  if (!chSel) return;
+  const firstChange = chDiff.querySelector('.d-add, .d-hunk');
+  deck.openEditor(chKey, chSel.file, firstChange ? Number(firstChange.dataset.line) || undefined : undefined);
+});
+document.getElementById('ch-refresh').addEventListener('click', () => chKey && openChanges(chKey));
+chDiff.addEventListener('dblclick', (e) => {
+  const row = e.target.closest('[data-line]');
+  if (row && chSel) deck.openEditor(chKey, chSel.file, Number(row.dataset.line) || undefined);
+});
+chList.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const items = [...chList.querySelectorAll('.ch-file')];
+  const i = items.findIndex((li) => li.classList.contains('sel'));
+  const next = items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+  next?.click(); next?.scrollIntoView({ block: 'nearest' }); e.preventDefault();
+});
+chDlg.addEventListener('close', () => { chKey = null; if (activeKey) views.get(activeKey)?.term.focus(); });
 
 // ---- saved prompts ---------------------------------------------------------------
 // Inserted into the session's prompt (as a paste), never sent: you press Enter.

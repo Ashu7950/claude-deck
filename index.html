@@ -84,6 +84,21 @@
       </menu>
     </form>
   </dialog>
+  <dialog id="changes-dialog">
+    <header class="ch-top">
+      <div class="ch-titles"><h2 id="ch-title">Changes</h2><span id="ch-sub" class="sub"></span></div>
+      <button type="button" id="ch-refresh" title="Refresh">↻</button>
+      <button type="button" id="ch-open-folder">Open folder</button>
+      <form method="dialog"><button class="ch-close" title="Close (Esc)">×</button></form>
+    </header>
+    <div class="ch-body">
+      <ul id="ch-files" tabindex="0"></ul>
+      <section class="ch-right">
+        <div class="ch-bar"><span id="ch-path"></span><button type="button" id="ch-open-file">Open file</button></div>
+        <div id="ch-diff"></div>
+      </section>
+    </div>
+  </dialog>
   <div id="menu" role="menu" hidden></div>
   <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>

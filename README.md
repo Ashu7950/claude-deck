@@ -12,6 +12,8 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Quick switcher**: Ctrl+Shift+K (or 🔍), type a few letters, Enter (Shift+Enter opens it beside)
 - **Git branch** on each project heading
 - **Several Claude accounts**: if you keep accounts in separate config folders (`~/.claude`, `~/.claude-work`… used through `CLAUDE_CONFIG_DIR`), the Deck finds them all, lists sessions from every account, starts each one as its own account, and asks which account a new session should use. Each session shows a small account tag. Folders elsewhere: set `CLAUDE_DECK_ACCOUNTS` to a list of paths
+- **Changes** (on a pane, or Ctrl+Shift+G): the files this session edited, with their uncommitted diff, plus the repo's other uncommitted changes listed separately (shell commands and other sessions aren't tracked per session). Double-click a file or a diff line to open it in your editor
+- **Open code** (Ctrl+Shift+E): opens the session's folder in your editor — VS Code, Cursor, Windsurf, Zed, VSCodium, Sublime or IntelliJ, whichever is found first; else the file manager. `"editor": "/path/to/command"` in the app's `settings.json` picks a different one
 - **Resizable sidebar**: drag its right edge (180–520 px, remembered); double-click the edge to reset
 - **Context meter** on each pane: how full the session's context window is; amber from 70 %, red from 90 % — time to `/compact`
 - **Saved prompts**: ⚡ on a pane or Alt+1…9 inserts one into Claude's prompt — it's never sent until you press Enter. Edit them from ⚡ → *Edit prompts…* (stored in `prompts.json` next to `sessions.conf`)
@@ -54,6 +56,8 @@ In `sessions.conf` a 4th field names the account folder, e.g. `Fix login | ~/app
 | Ctrl+Shift+1…9 / Ctrl+click | open beside the current one |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous session |
 | Ctrl+Shift+K | find a session |
+| Ctrl+Shift+G | changes made by the focused session |
+| Ctrl+Shift+E | open the focused session's folder in your editor |
 | Alt+1…9 | insert saved prompt 1…9 (not sent) |
 | Ctrl+Alt+D | show / hide the Deck from anywhere |
 | Ctrl+Q | quit (closing the window only hides it) |

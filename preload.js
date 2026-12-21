@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('deck', {
   notify: (key, title, body) => ipcRenderer.send('notify', { key, title, body }),
   attention: (count) => ipcRenderer.send('attention', { count }),
   quit: () => ipcRenderer.send('app:quit'),
+  onExternal: (fn) => ipcRenderer.on('session:external', (_e, m) => fn(m)),
   editorName: () => ipcRenderer.invoke('editor:info'),
   openEditor: (key, file, line) => ipcRenderer.invoke('editor:open', { key, file, line }),
   changes: (key) => ipcRenderer.invoke('session:changes', { key }),

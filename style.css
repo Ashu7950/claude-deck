@@ -300,3 +300,11 @@ body.dragging-session .pane .term { pointer-events: none; }
 .group .count { flex: none; color: #666; font-weight: 400; letter-spacing: 0; }
 .more { display: block; margin: 0 0 2px 26px; padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: #777; font-size: 11.5px; }
 .more:hover { color: var(--text); background: var(--hover); }
+
+/* ---- "continued in another terminal" bar -------------------------------------------- */
+.stale-bar { display: flex; align-items: center; gap: 8px; flex: none; padding: 7px 8px 7px 12px; font-size: 12px;
+  background: #3a2f1c; border-bottom: 1px solid #5a4626; color: #f0dcb4; }
+.stale-text { flex: 1; min-width: 0; }
+.stale-bar button { flex: none; height: 24px; padding: 0 10px; border-radius: 5px; border: 1px solid #6a5530; background: #4a3b22; color: #f0dcb4; font-size: 12px; }
+.stale-bar button:hover { filter: brightness(1.15); }
+.stale-bar button.primary { background: #d9a650; border-color: #d9a650; color: #1e1e1e; font-weight: 600; }

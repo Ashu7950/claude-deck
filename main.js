@@ -260,14 +260,53 @@ function startSession(key, cols, rows) {
     useConpty: true,
   });
   ptys.set(key, p);
-  p.onData((data) => send('pty:data', { key, data }));
+  watchConversation(key, s);
+  p.onData((data) => { const w = watched.get(key); if (w) w.lastOut = Date.now(); send('pty:data', { key, data }); });
   p.onExit(({ exitCode }) => {
     ptys.delete(key);
+    watched.delete(key);
     send('pty:exit', { key, exitCode });
   });
   send('pty:started', { key });
   return true;
 }
+
+// ---- continued in another terminal? ------------------------------------------------
+// A session running here holds its conversation in memory. If it's resumed in
+// another terminal and continued there, this copy is out of date and typing here
+// would mix the two. We watch its file: new messages written while our own Claude
+// has been quiet must come from somewhere else.
+const EXTERNAL_QUIET_MS = Number(process.env.CLAUDE_DECK_EXTERNAL_QUIET_MS || 12000);
+const watched = new Map(); // key -> { file, size, lastOut, flagged }
+function fileSize(f) { try { return fs.statSync(f).size; } catch { return 0; } }
+function watchConversation(key, s) {
+  const file = s.sid === 'latest' ? '' : sessionFile(s.dir, s.sid, s.account);
+  watched.set(key, { file, size: file ? fileSize(file) : 0, lastOut: Date.now(), flagged: false });
+}
+function checkExternal() {
+  for (const [key, w] of watched) {
+    if (!w.file || w.flagged) continue;
+    const size = fileSize(w.file);
+    if (size <= w.size) { w.size = size; continue; }
+    if (Date.now() - w.lastOut < EXTERNAL_QUIET_MS) { w.size = size; continue; } // our own Claude is active: its writes
+    let chunk = '';
+    try {
+      const len = Math.min(size - w.size, 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      const fd = fs.openSync(w.file, 'r');
+      try { fs.readSync(fd, buf, 0, len, size - len); } finally { fs.closeSync(fd); }
+      chunk = buf.toString('utf8');
+    } catch { continue; }
+    w.size = size;
+    // Only real conversation turns count, not titles or other bookkeeping lines.
+    if (/"type":"(user|assistant)"/.test(chunk)) {
+      w.flagged = true;
+      log('continued elsewhere:', key);
+      send('session:external', { key });
+    }
+  }
+}
+setInterval(checkExternal, Math.min(4000, EXTERNAL_QUIET_MS / 2));
 
 function stopSession(key) {
   const p = ptys.get(key);

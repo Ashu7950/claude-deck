@@ -476,6 +476,43 @@ function handleNavKey(e) {
 }
 window.addEventListener('keydown', (e) => { if (handleNavKey(e)) e.preventDefault(); });
 
+// ---- continued in another terminal -------------------------------------------------
+// Main tells us when a running session's conversation grew from somewhere else.
+
+function staleBar(key) {
+  const v = views.get(key);
+  if (!v || v.pane.querySelector('.stale-bar')) return;
+  const bar = document.createElement('div');
+  bar.className = 'stale-bar';
+  bar.innerHTML = '<span class="stale-text"><b>This conversation continued in another terminal.</b> What you see here is out of date — typing here would mix the two.</span>';
+  const reload = document.createElement('button'); reload.className = 'primary'; reload.textContent = 'Reload latest';
+  reload.title = 'Restart this session here from the latest saved conversation';
+  reload.addEventListener('click', (e) => { e.stopPropagation(); reloadSession(key); });
+  const dismiss = document.createElement('button'); dismiss.textContent = 'Keep this one';
+  dismiss.title = 'Hide this warning';
+  dismiss.addEventListener('click', (e) => { e.stopPropagation(); bar.remove(); });
+  bar.append(reload, dismiss);
+  v.pane.querySelector('.pane-head').after(bar);
+  v.pane.classList.add('stale');
+  renderItem(key);
+}
+async function reloadSession(key) {
+  const v = views.get(key);
+  if (!v) return;
+  v.pane.querySelector('.stale-bar')?.remove();
+  v.pane.classList.remove('stale');
+  await deck.stop(key);
+  for (let i = 0; i < 30 && v.state !== 'exited'; i++) await new Promise((r) => setTimeout(r, 100));
+  v.state = 'exited';
+  await ensureStarted(key);
+  if (activeKey === key) v.term.focus();
+}
+deck.onExternal(({ key }) => {
+  staleBar(key);
+  const s = sessions.find((x) => x.key === key);
+  if (s && !isShown(key)) notifyFinished(key, 'continued in another terminal — reload it before typing here');
+});
+
 // ---- notifications + attention count --------------------------------------------
 
 // "Away" from a session: it isn't on screen, or the whole window isn't in front.

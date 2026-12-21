@@ -83,6 +83,10 @@ Node 22. `node-pty` (the terminal) is a native module built against Node's stabl
 
 `CLAUDE_DECK_SELFTEST=1` starts the first listed session headless, prints its output and exits; CI uses it to check the packaged app on both systems. `CLAUDE_WORKSPACE_CONF` and `CLAUDE_DECK_CLAUDE` override the list file and the `claude` binary.
 
+### Windows build on Linux (no CI)
+
+`scripts/build-windows-local.sh [commit]` builds the installer and portable exe into `dist-windows/`, matching the GitHub Actions build: every installed file was verified byte-for-byte against CI's. It builds a clean copy of the commit, so commit your changes first.
+
 ### Releases
 
 CI (`.github/workflows/build.yml`) builds and self-tests every push on Linux and Windows. Push a tag to publish a release:

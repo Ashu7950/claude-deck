@@ -269,3 +269,21 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .d-hunk { color: #6f9fcf; background: rgba(79,163,224,.07); padding-left: 58px !important; margin-top: 6px; }
 .d-meta { color: var(--muted); padding-left: 58px !important; }
 .d-whole { margin: 0; padding: 0 14px; white-space: pre; }
+
+/* ---- drag to view side by side ------------------------------------------------------- */
+.item[draggable="true"] { -webkit-user-drag: element; }
+body.dragging-session .pane .term { pointer-events: none; }
+.pane { position: relative; }
+.pane.drop-left::after, .pane.drop-right::after, #stage.drop-empty::after {
+  content: ''; position: absolute; top: 0; bottom: 0; z-index: 20; pointer-events: none;
+  background: rgba(79,163,224,.16); border: 2px solid rgba(79,163,224,.75); border-radius: 6px; }
+.pane.drop-left::after { left: 0; width: 50%; }
+.pane.drop-right::after { right: 0; width: 50%; }
+#stage.drop-full .pane.drop-left::after, #stage.drop-full .pane.drop-right::after { left: 0; right: 0; width: auto; }
+#stage.drop-empty::after { inset: 8px; }
+
+/* ---- rename in place, danger menu item ----------------------------------------------- */
+.item input.rename { flex: 1; min-width: 0; height: 22px; margin: -2px 0; padding: 0 6px; font: inherit; color: var(--text);
+  background: #1a1a1a; border: 1px solid var(--busy); border-radius: 4px; outline: none; }
+.menu-item.danger { color: #e88; }
+.menu-item.danger:hover, .menu-item.danger:focus { background: rgba(208,85,85,.18); }

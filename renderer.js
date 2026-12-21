@@ -289,7 +289,17 @@ function makeItem(s, n) {
     parts.push(num, beside, stop);
   }
   li.append(...parts);
-  li.addEventListener('click', (e) => select(s.key, e.ctrlKey || e.metaKey));
+  li.addEventListener('click', (e) => { if (!li.classList.contains('renaming')) select(s.key, e.ctrlKey || e.metaKey); });
+  li.addEventListener('contextmenu', (e) => { e.preventDefault(); itemMenu(s, li, { x: e.clientX, y: e.clientY }); });
+  // Drag onto the session area to open it side by side.
+  li.draggable = true;
+  li.addEventListener('dragstart', (e) => {
+    if (li.classList.contains('renaming')) { e.preventDefault(); return; }
+    e.dataTransfer.setData('application/x-deck-session', s.key);
+    e.dataTransfer.effectAllowed = 'move';
+    document.body.classList.add('dragging-session');
+  });
+  li.addEventListener('dragend', () => { document.body.classList.remove('dragging-session'); clearDropMarks(); });
   li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(s.key); } });
   return li;
 }
@@ -598,7 +608,7 @@ function openMenu(anchor, items) {
   for (const it of items) {
     if (it === '-') { menuEl.appendChild(document.createElement('hr')); continue; }
     const b = document.createElement('button');
-    b.className = `menu-item${it.check !== undefined ? ' check' : ''}${it.check ? ' on' : ''}`;
+    b.className = `menu-item${it.check !== undefined ? ' check' : ''}${it.check ? ' on' : ''}${it.danger ? ' danger' : ''}`;
     b.textContent = it.label;
     if (it.hint) { const h = document.createElement('span'); h.className = 'hint'; h.textContent = it.hint; b.appendChild(h); }
     if (it.title) b.title = it.title;
@@ -606,9 +616,10 @@ function openMenu(anchor, items) {
     menuEl.appendChild(b);
   }
   menuEl.hidden = false;
-  const r = anchor.getBoundingClientRect();
   const w = menuEl.offsetWidth; const h = menuEl.offsetHeight;
-  menuEl.style.left = `${Math.max(6, Math.min(r.right - w, innerWidth - w - 6))}px`;
+  const atPoint = anchor.x !== undefined && !anchor.getBoundingClientRect;
+  const r = atPoint ? { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y } : anchor.getBoundingClientRect();
+  menuEl.style.left = `${Math.max(6, Math.min(atPoint ? r.left : r.right - w, innerWidth - w - 6))}px`;
   menuEl.style.top = `${r.bottom + h + 6 > innerHeight ? Math.max(6, r.top - h - 4) : r.bottom + 4}px`;
   menuEl.querySelector('button')?.focus();
 }
@@ -732,6 +743,141 @@ chList.addEventListener('keydown', (e) => {
   next?.click(); next?.scrollIntoView({ block: 'nearest' }); e.preventDefault();
 });
 chDlg.addEventListener('close', () => { chKey = null; if (activeKey) views.get(activeKey)?.term.focus(); });
+
+// ---- drag a session onto the session area -------------------------------------------
+// Drop on a pane's left/right half: open it on that side. Drop on the empty area: open it.
+
+let dropTarget = null; // { key, side } or { empty: true }
+function clearDropMarks() {
+  stageEl.querySelectorAll('.pane.drop-left, .pane.drop-right').forEach((p) => p.classList.remove('drop-left', 'drop-right'));
+  stageEl.classList.remove('drop-empty', 'drop-full');
+  dropTarget = null;
+}
+function dropTargetAt(e) {
+  const pane = e.target.closest && e.target.closest('.pane');
+  if (!pane || pane.hidden) return shown.length ? null : { empty: true };
+  const key = [...views.entries()].find(([, v]) => v.pane === pane)?.[0];
+  const r = pane.getBoundingClientRect();
+  return { key, side: e.clientX < r.left + r.width / 2 ? 'left' : 'right' };
+}
+stageEl.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer.types.includes('application/x-deck-session')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const t = dropTargetAt(e);
+  if (JSON.stringify(t) === JSON.stringify(dropTarget)) return;
+  clearDropMarks();
+  dropTarget = t;
+  if (!t) return;
+  if (t.empty) { stageEl.classList.add('drop-empty'); return; }
+  views.get(t.key)?.pane.classList.add(`drop-${t.side}`);
+  stageEl.classList.toggle('drop-full', shown.length >= MAX_PANES);
+});
+stageEl.addEventListener('dragleave', (e) => { if (!stageEl.contains(e.relatedTarget)) clearDropMarks(); });
+stageEl.addEventListener('drop', async (e) => {
+  const key = e.dataTransfer.getData('application/x-deck-session');
+  const t = dropTarget || dropTargetAt(e);
+  clearDropMarks();
+  document.body.classList.remove('dragging-session');
+  if (!key || !t) return;
+  e.preventDefault();
+  if (t.empty || !shown.length) { select(key); return; }
+  if (t.key === key) return;
+  const target = sessions.find((x) => x.key === key);
+  if (target && activeElsewhere(target) && !isShown(key)
+      && !window.confirm(`"${target.title}" was active ${ago(target.mtimeMs)} ago and may still be open in another terminal.\n\nOpening it here too can mix up the conversation. Open it anyway?`)) return;
+  const from = shown.indexOf(key);
+  if (from >= 0) shown.splice(from, 1);               // dragging a visible session moves it
+  let at = shown.indexOf(t.key);
+  if (at < 0) at = shown.length;
+  if (from < 0 && shown.length >= MAX_PANES) shown.splice(at, 1, key);   // full: replace the pane it was dropped on
+  else shown.splice(t.side === 'right' ? at + 1 : at, 0, key);
+  activeKey = key;
+  const v = viewFor(key);
+  v.unseen = false;
+  layoutPanes(false);
+  await ensureStarted(key);
+  layoutPanes();
+  renderList();
+  requestAnimationFrame(() => v.term.focus());
+});
+
+// ---- right-click on a session: rename, remove, … ------------------------------------
+
+function pinnedEntries() {
+  return sessions.filter((s) => !s.recent).map((s) => ({ title: s.title, folder: s.folder, sid: s.sid, account: s.accountField }));
+}
+async function renameSession(s, li) {
+  const name = li.querySelector('.name');
+  if (!name || li.classList.contains('renaming')) return;
+  li.classList.add('renaming');
+  li.draggable = false;
+  const input = document.createElement('input');
+  input.className = 'rename';
+  input.value = s.title;
+  input.maxLength = 80;
+  name.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const title = input.value.replace(/[|\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (save && title && title !== s.title) {
+      if (s.recent) {
+        await deck.pin(s.key);                       // renaming a recent session pins it under the new name
+        const res = await deck.list();
+        const entries = res.sessions.filter((x) => !x.recent).map((x) => ({ title: x.sid === s.sid ? title : x.title, folder: x.folder, sid: x.sid, account: x.accountField }));
+        await deck.saveList(entries);
+      } else {
+        await deck.saveList(pinnedEntries().map((e) => (e.sid === s.sid && e.folder === s.folder ? { ...e, title } : e)));
+      }
+    }
+    await load();
+    views.get(activeKey)?.term.focus();
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('click', (e) => e.stopPropagation());
+}
+async function removeSession(s) {
+  const v = views.get(s.key);
+  const running = v && (v.state === 'busy' || v.state === 'ready');
+  if (running && !window.confirm(`"${s.title}" is running. Stop it and remove it from your list?\n\nThe conversation itself is kept — it will show under Recent.`)) return;
+  if (running) await deck.stop(s.key);
+  closePane(s.key);
+  await deck.saveList(pinnedEntries().filter((e) => !(e.sid === s.sid && e.folder === s.folder)));
+  await load();
+}
+function itemMenu(s, li, at) {
+  const v = views.get(s.key);
+  const running = v && (v.state === 'busy' || v.state === 'ready');
+  const items = [
+    { label: 'Open beside', hint: 'Ctrl+click', run: () => select(s.key, true) },
+    { label: 'Rename', hint: 'F2', run: () => renameSession(s, li) },
+  ];
+  if (s.recent) items.push({ label: 'Pin to list', run: async () => { await deck.pin(s.key); load(); } });
+  items.push('-',
+    { label: 'Changes', run: () => openChanges(s.key) },
+    { label: 'Open code', run: () => deck.openEditor(s.key) });
+  if (running) items.push('-', { label: 'Stop session', run: () => deck.stop(s.key).then(() => setTimeout(saveWorkspace, 300)) });
+  if (!s.recent) items.push('-', { label: 'Remove from list', danger: true, title: 'Unpins it. The conversation is kept and shows under Recent.', run: () => removeSession(s) });
+  openMenu(at, items);
+}
+listEl.addEventListener('keydown', (e) => {
+  const li = e.target.closest && e.target.closest('.item');
+  if (!li || e.target.tagName === 'INPUT') return;
+  const s = sessions.find((x) => x.key === li.dataset.key);
+  if (!s) return;
+  if (e.key === 'F2') { e.preventDefault(); renameSession(s, li); }
+  if (e.key === 'Delete' && !s.recent) { e.preventDefault(); removeSession(s); }
+  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); const r = li.getBoundingClientRect(); itemMenu(s, li, { x: r.left + 24, y: r.bottom }); }
+});
 
 // ---- saved prompts ---------------------------------------------------------------
 // Inserted into the session's prompt (as a paste), never sent: you press Enter.

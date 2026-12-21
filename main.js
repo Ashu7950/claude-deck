@@ -145,7 +145,7 @@ function readSessions() {
 // Each line is JSON; we need the session's folder ("cwd"), a title (the last
 // "custom-title" from /rename, else the last "ai-title"), else the first prompt.
 const RECENT_DAYS = Number(process.env.CLAUDE_DECK_RECENT_DAYS || 7);
-const RECENT_MAX = 20;
+const RECENT_MAX = 80; // the sidebar shows a few per project, the rest behind '+N more'
 const metaCache = new Map(); // file -> { mtimeMs, meta }
 
 function readMeta(file) {

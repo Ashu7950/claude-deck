@@ -235,7 +235,6 @@ function accountTag(s) {
 
 let ordered = [];          // sessions in sidebar order (what Ctrl+1…9 / Ctrl+Tab follow)
 let recentDays = 7;
-let recentOpen = localStorage.getItem('recentOpen') !== '0';
 
 // Recently written by a Claude that isn't running here: probably open in another terminal.
 const ELSEWHERE_MS = 3 * 60 * 1000;
@@ -269,8 +268,7 @@ function makeItem(s, n) {
   if (tag && !s.recent) parts.push(tag);
   if (s.recent) {
     const meta = document.createElement('span'); meta.className = 'meta';
-    const where = s.folder === '~' ? 'home' : s.folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
-    meta.textContent = `${where} · ${ago(s.mtimeMs)}`;
+    meta.textContent = filterEl.value.trim() ? `${projectName(s.folder)} · ${ago(s.mtimeMs)}` : ago(s.mtimeMs);
     if (tag) meta.prepend(tag, ' · ');
     if (activeElsewhere(s)) {
       const warn = document.createElement('span'); warn.className = 'elsewhere'; warn.textContent = ' · active elsewhere?';
@@ -304,52 +302,105 @@ function makeItem(s, n) {
   return li;
 }
 
+// ---- sidebar: every session grouped by project ---------------------------------
+// Pinned sessions first (in list order), then recent ones (newest first, a few
+// shown, the rest behind "+N more"). The filter box searches everything.
+
+const RECENT_PER_GROUP = 3;
+const collapsed = new Set(JSON.parse(localStorage.getItem('collapsedGroups') || '[]'));
+const expanded = new Set(); // groups showing all their recent sessions (this run only)
+const filterEl = document.getElementById('filter');
+const projectName = (folder) => (folder === '~' ? 'home' : folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop());
+
+function sessionGroups() {
+  const groups = new Map(); // dir -> { dir, folder, pinned: [], recent: [], latest, order }
+  sessions.forEach((s, i) => {
+    if (!groups.has(s.dir)) groups.set(s.dir, { dir: s.dir, folder: s.folder, pinned: [], recent: [], latest: 0, order: Infinity });
+    const g = groups.get(s.dir);
+    if (s.recent) g.recent.push(s); else { g.pinned.push(s); g.order = Math.min(g.order, i); }
+    g.latest = Math.max(g.latest, s.mtimeMs || 0, views.get(s.key)?.lastOutput || 0);
+  });
+  for (const g of groups.values()) g.recent.sort((x, y) => (y.mtimeMs || 0) - (x.mtimeMs || 0));
+  // Projects you pinned keep your order; the rest follow, most recently used first.
+  return [...groups.values()].sort((x, y) => (x.order - y.order) || (y.latest - x.latest));
+}
+
+function groupHeading(g, { count, isCollapsed, searching }) {
+  const h = document.createElement('div');
+  h.className = `group${isCollapsed ? ' collapsed' : ''}`;
+  h.title = `${g.folder}${searching ? '' : '\nClick to collapse or expand'}`;
+  h.dataset.dir = g.dir;
+  const chev = document.createElement('span'); chev.className = 'chev'; chev.textContent = isCollapsed ? '▸' : '▾';
+  const label = document.createElement('span'); label.className = 'label'; label.textContent = projectName(g.folder);
+  const git = document.createElement('span'); git.className = 'git';
+  const n = document.createElement('span'); n.className = 'count'; n.textContent = isCollapsed ? String(count) : '';
+  const add = document.createElement('button'); add.className = 'add'; add.textContent = '+';
+  add.title = `New session in ${g.folder}`;
+  add.addEventListener('click', (e) => { e.stopPropagation(); openNewDialog(g.dir); });
+  h.append(chev, label, git, n, add);
+  if (!searching) {
+    h.addEventListener('click', () => {
+      if (collapsed.has(g.dir)) collapsed.delete(g.dir); else collapsed.add(g.dir);
+      localStorage.setItem('collapsedGroups', JSON.stringify([...collapsed]));
+      renderList();
+    });
+  }
+  paintGit(h);
+  return h;
+}
+
+function matches(s, words) {
+  const a = accountOfS(s);
+  const hay = `${s.title} ${s.folder} ${projectName(s.folder)} ${a && multiAccount() ? a.name : ''}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
 function renderList() {
   updateAttention();
   listEl.textContent = '';
   ordered = [];
-  const pinned = sessions.filter((s) => !s.recent);
-  const recent = sessions.filter((s) => s.recent);
-  const groups = new Map();
-  pinned.forEach((s) => { if (!groups.has(s.folder)) groups.set(s.folder, []); groups.get(s.folder).push(s); });
-  for (const [folder, items] of groups) {
-    const h = document.createElement('div');
-    h.className = 'group';
-    h.title = folder;
-    h.dataset.dir = items[0].dir;
-    const label = document.createElement('span'); label.className = 'label';
-    label.textContent = folder === '~' ? 'home' : folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
-    const add = document.createElement('button'); add.className = 'add'; add.textContent = '+';
-    add.title = `New session in ${folder}`;
-    add.addEventListener('click', () => openNewDialog(items[0].dir));
-    const git = document.createElement('span'); git.className = 'git';
-    h.append(label, git, add);
-    paintGit(h);
-    listEl.appendChild(h);
-    for (const s of items) { ordered.push(s); listEl.appendChild(makeItem(s, ordered.length)); renderItem(s.key); }
-  }
-  if (recent.length) {
-    const h = document.createElement('button');
-    h.className = 'group recent-head';
-    h.title = `Sessions from the last ${recentDays} days that aren't in your list. The pin button adds one to it.`;
-    h.innerHTML = `<span class="chev">${recentOpen ? '▾' : '▸'}</span><span class="label">Recent</span><span class="count">${recent.length}</span>`;
-    h.addEventListener('click', () => { recentOpen = !recentOpen; localStorage.setItem('recentOpen', recentOpen ? '1' : '0'); renderList(); });
-    listEl.appendChild(h);
-    for (const s of recent) {
-      // A collapsed section still shows the sessions you have open.
-      if (!recentOpen && !isShown(s.key) && !views.has(s.key)) continue;
-      ordered.push(s);
-      listEl.appendChild(makeItem(s, ordered.length));
-      renderItem(s.key);
+  const words = filterEl.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+  const add = (s) => { ordered.push(s); listEl.appendChild(makeItem(s, ordered.length)); renderItem(s.key); };
+  const isOpen = (s) => views.has(s.key) || isShown(s.key);
+  let anyShown = false;
+  for (const g of sessionGroups()) {
+    const all = [...g.pinned, ...g.recent];
+    const hits = searching ? all.filter((s) => matches(s, words)) : all;
+    if (!hits.length) continue;
+    anyShown = true;
+    const isCollapsed = !searching && collapsed.has(g.dir);
+    listEl.appendChild(groupHeading(g, { count: all.length, isCollapsed, searching }));
+    if (searching) { hits.forEach(add); continue; }
+    if (isCollapsed) { all.filter(isOpen).forEach(add); continue; }   // a collapsed project still shows what's open
+    g.pinned.forEach(add);
+    const limit = expanded.has(g.dir) ? Infinity : RECENT_PER_GROUP;
+    const visible = g.recent.filter((s, i) => i < limit || isOpen(s));
+    visible.forEach(add);
+    const hidden = g.recent.length - visible.length;
+    if (hidden > 0 || expanded.has(g.dir) && g.recent.length > RECENT_PER_GROUP) {
+      const more = document.createElement('button');
+      more.className = 'more';
+      more.textContent = hidden > 0 ? `+${hidden} more` : 'Show fewer';
+      more.addEventListener('click', () => { if (hidden > 0) expanded.add(g.dir); else expanded.delete(g.dir); renderList(); });
+      listEl.appendChild(more);
     }
   }
-  if (!sessions.length) {
+  if (!anyShown) {
     const p = document.createElement('p');
     p.className = 'none';
-    p.textContent = 'No sessions yet. Click + to start one.';
+    p.textContent = searching ? 'No sessions match.' : 'No sessions yet. Click + to start one.';
     listEl.appendChild(p);
   }
 }
+
+filterEl.addEventListener('input', () => { renderList(); filterEl.parentElement.classList.toggle('has-text', !!filterEl.value); });
+filterEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { filterEl.value = ''; filterEl.dispatchEvent(new Event('input')); views.get(activeKey)?.term.focus(); e.preventDefault(); }
+  if (e.key === 'Enter' && ordered[0]) { e.preventDefault(); select(ordered[0].key, e.ctrlKey || e.shiftKey); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); listEl.querySelector('.item')?.focus(); }
+});
+document.getElementById('filter-clear').addEventListener('click', () => { filterEl.value = ''; filterEl.dispatchEvent(new Event('input')); filterEl.focus(); });
 
 // ---- keyboard ----------------------------------------------------------------
 
@@ -399,6 +450,7 @@ function handleNavKey(e) {
   if (e.shiftKey && e.code === 'KeyN') { openNewDialog(); return true; }
   if (!e.shiftKey && e.code === 'KeyQ') { deck.quit(); return true; }
   if (e.shiftKey && e.code === 'KeyK') { openSwitcher(); return true; }
+  if (e.shiftKey && e.code === 'KeyF') { filterEl.focus(); filterEl.select(); return true; }
   if (e.shiftKey && e.code === 'KeyG' && activeKey) { openChanges(activeKey); return true; }
   if (e.shiftKey && e.code === 'KeyE' && activeKey) { deck.openEditor(activeKey); return true; }
   if (e.shiftKey && e.code === 'KeyW') { if (shown.length > 1) closePane(activeKey); return true; }
@@ -509,7 +561,7 @@ function paintGit(h) {
   el.title = `git branch: ${g.branch}`;
 }
 async function refreshGit() {
-  const dirs = [...new Set(sessions.filter((s) => !s.recent && s.exists).map((s) => s.dir))];
+  const dirs = [...new Set(sessions.filter((s) => s.exists).map((s) => s.dir))].slice(0, 40);
   if (!dirs.length) return;
   const res = await deck.gitStatus(dirs);
   for (const d of dirs) gitInfo.set(d, res[d] || null);

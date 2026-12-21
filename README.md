@@ -5,7 +5,8 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Side panel** grouped by project folder, each session with its own colour
 - **Status at a glance**: blue = working · green = idle · orange = finished while you were elsewhere · hollow = not started
 - **Split view**: Ctrl+click (or ⧉) to show a session beside the current one, up to 4 (2 side by side, 3 = one tall + two stacked, 4 = 2×2)
-- **Finds your sessions**: a *Recent* section lists sessions from the last 7 days that aren't in your list (titled with Claude's own session titles), refreshed whenever you come back to the window; 📌 pins one. Sessions changed in the last few minutes are marked *active elsewhere?* and ask before opening, so you don't run one conversation in two places
+- **Finds your sessions, grouped by project**: every Claude session from the last 7 days shows up under its project folder — pinned ones first (in your order), then the 3 newest others with their age, the rest behind *+N more*. Click a project heading to collapse it. Pin (or rename) a session to keep it permanently. Sessions changed in the last few minutes are marked *active elsewhere?* and ask before opening, so you don't run one conversation in two places
+- **Filter box** at the top of the sidebar (Ctrl+Shift+F): type part of a title or project name; Enter opens the first match, Esc clears
 - **New sessions** from the app (`+`, or the `+` on a folder heading), saved so they resume next time
 - **Notifications**: when a session finishes while you're in another app or looking at another session, you get a desktop notification; click it to jump there. The taskbar/dock shows how many are waiting
 - **Restore last workspace**: the Deck remembers which sessions were running and your pane layout; on the next launch one click brings them all back
@@ -58,6 +59,7 @@ In `sessions.conf` a 4th field names the account folder, e.g. `Fix login | ~/app
 | Ctrl+Shift+1…9 / Ctrl+click | open beside the current one |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous session |
 | Ctrl+Shift+K | find a session |
+| Ctrl+Shift+F | filter the sidebar |
 | Ctrl+Shift+G | changes made by the focused session |
 | Ctrl+Shift+E | open the focused session's folder in your editor |
 | Alt+1…9 | insert saved prompt 1…9 (not sent) |

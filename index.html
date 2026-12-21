@@ -18,6 +18,11 @@
         <button id="settings" class="icon" title="Settings">⚙</button>
       </span>
     </header>
+    <div class="filter-box">
+      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14" stroke-linecap="round"/></svg>
+      <input id="filter" placeholder="Filter sessions" autocomplete="off" spellcheck="false" title="Filter by title or project (Ctrl+Shift+F)">
+      <button id="filter-clear" title="Clear (Esc)">×</button>
+    </div>
     <button id="restore" hidden></button>
     <nav id="list" aria-label="Sessions"></nav>
     <footer>
@@ -31,7 +36,7 @@
       <p>Pick a session on the left.</p>
       <p class="hint">Ctrl+click a session (or ⧉) to see it beside another · up to 4 at once</p>
       <p class="hint">Ctrl+1…9 jumps to a session · Ctrl+Shift+1…9 opens it beside · Ctrl+Tab cycles</p>
-      <p class="hint">Ctrl+Shift+K finds a session · Alt+1…9 inserts a saved prompt · Ctrl+Alt+D shows/hides from anywhere</p>
+      <p class="hint">Ctrl+Shift+F filters · Ctrl+Shift+K finds a session · Alt+1…9 inserts a saved prompt · Ctrl+Alt+D shows/hides from anywhere</p>
     </div>
   </main>
   <dialog id="new-dialog">

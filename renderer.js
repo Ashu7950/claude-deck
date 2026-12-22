@@ -91,7 +91,9 @@ function viewFor(key) {
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') { navigator.clipboard.writeText(term.getSelection()); return false; }
-    if (e.ctrlKey && e.shiftKey && e.code === 'KeyV') { navigator.clipboard.readText().then((t) => deck.write(key, t)); return false; }
+    // Chromium also treats Ctrl+Shift+V as "paste as plain text"; cancel that, or the text arrives twice.
+    // term.paste (not a raw write) so multi-line text goes in as one bracketed paste and isn't sent line by line.
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyV') { e.preventDefault(); navigator.clipboard.readText().then((t) => { if (t) term.paste(t); }); return false; }
     if (handleNavKey(e)) return false;
     return true;
   });

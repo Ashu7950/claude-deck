@@ -186,6 +186,9 @@ function discoverSessions(pinned) {
         const file = path.join(PROJECTS, d.name, f);
         let st; try { st = fs.statSync(file); } catch { continue; }
         if (st.mtimeMs < since) continue;
+        // Removed from the list: stays hidden until the conversation is used again.
+        const hid = (settings.hidden || {})[sid];
+        if (hid && st.mtimeMs <= hid + 1000) continue;
         found.push({ file, sid, mtimeMs: st.mtimeMs, account });
       }
     }
@@ -336,6 +339,26 @@ ipcMain.handle('session:pin', (_e, { key }) => {
   const acct = s.account && s.account !== DEFAULT_ACCOUNT ? ` | ${tilde(s.account)}` : '';
   fs.appendFileSync(CONF, `${prev && !prev.endsWith('\n') ? '\n' : ''}${title} | ${s.folder} | ${s.sid}${acct}\n`);
   return { key };
+});
+// Take a session off the sidebar (pinned or recent). The conversation file is never touched.
+ipcMain.handle('session:hide', (_e, { sid }) => {
+  if (!sid) return {};
+  const hidden = { ...(settings.hidden || {}) };
+  let mtime = Date.now();
+  for (const a of accounts) {
+    try {
+      for (const d of fs.readdirSync(path.join(a, 'projects'))) {
+        try { mtime = fs.statSync(path.join(a, 'projects', d, sid + '.jsonl')).mtimeMs; } catch { /* not here */ }
+      }
+    } catch { /* no projects dir */ }
+  }
+  hidden[sid] = mtime;
+  // Forget entries older than the discovery window; they would not show anyway.
+  const since = Date.now() - RECENT_DAYS * 86400e3;
+  for (const k of Object.keys(hidden)) if (hidden[k] < since) delete hidden[k];
+  settings.hidden = hidden;
+  saveSettings();
+  return {};
 });
 ipcMain.handle('pty:start', (_e, { key, cols, rows }) => startSession(key, cols, rows));
 ipcMain.handle('pty:stop', (_e, { key }) => stopSession(key));

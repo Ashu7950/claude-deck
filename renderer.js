@@ -937,11 +937,13 @@ async function renameSession(s, li) {
 async function removeSession(s) {
   const v = views.get(s.key);
   const running = v && (v.state === 'busy' || v.state === 'ready');
-  if (running && !window.confirm(`"${s.title}" is running. Stop it and remove it from your list?\n\nThe conversation itself is kept — it will show under Recent.`)) return;
+  if (running && !window.confirm(`"${s.title}" is running. Stop it and remove it from the sidebar?\n\nThe conversation itself is kept: it comes back if you use it again, e.g. claude --resume.`)) return;
   if (running) await deck.stop(s.key);
   closePane(s.key);
-  await deck.saveList(pinnedEntries().filter((e) => !(e.sid === s.sid && e.folder === s.folder)));
+  if (!s.recent) await deck.saveList(pinnedEntries().filter((e) => !(e.sid === s.sid && e.folder === s.folder)));
+  await deck.hide(s.sid);
   await load();
+  saveWorkspace();
 }
 function itemMenu(s, li, at) {
   const v = views.get(s.key);
@@ -955,7 +957,7 @@ function itemMenu(s, li, at) {
     { label: 'Changes', run: () => openChanges(s.key) },
     { label: 'Open code', run: () => deck.openEditor(s.key) });
   if (running) items.push('-', { label: 'Stop session', run: () => deck.stop(s.key).then(() => setTimeout(saveWorkspace, 300)) });
-  if (!s.recent) items.push('-', { label: 'Remove from list', danger: true, title: 'Unpins it. The conversation is kept and shows under Recent.', run: () => removeSession(s) });
+  items.push('-', { label: 'Remove from list', hint: 'Del', danger: true, title: 'Hides it from the sidebar. The conversation is kept and comes back if it is used again.', run: () => removeSession(s) });
   openMenu(at, items);
 }
 listEl.addEventListener('keydown', (e) => {
@@ -964,7 +966,7 @@ listEl.addEventListener('keydown', (e) => {
   const s = sessions.find((x) => x.key === li.dataset.key);
   if (!s) return;
   if (e.key === 'F2') { e.preventDefault(); renameSession(s, li); }
-  if (e.key === 'Delete' && !s.recent) { e.preventDefault(); removeSession(s); }
+  if (e.key === 'Delete') { e.preventDefault(); removeSession(s); }
   if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); const r = li.getBoundingClientRect(); itemMenu(s, li, { x: r.left + 24, y: r.bottom }); }
 });
 
@@ -1174,6 +1176,8 @@ async function browseFolder() {
   else folderSel.value = prev || folderSel.options[0]?.value;
 }
 
+// Cancel buttons are type="button" so Enter submits the form's real action, not Cancel.
+for (const b of document.querySelectorAll('dialog button.dlg-cancel')) b.addEventListener('click', () => b.closest('dialog').close('cancel'));
 document.getElementById('new').addEventListener('click', () => openNewDialog());
 document.getElementById('new-browse').addEventListener('click', browseFolder);
 folderSel.addEventListener('change', () => { if (folderSel.value === '__browse') browseFolder(); });

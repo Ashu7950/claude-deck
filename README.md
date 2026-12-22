@@ -17,7 +17,7 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Open code** (Ctrl+Shift+E): opens the session's folder in your editor — VS Code, Cursor, Windsurf, Zed, VSCodium, Sublime or IntelliJ, whichever is found first; else the file manager. `"editor": "/path/to/command"` in the app's `settings.json` picks a different one
 - **Continued elsewhere?** If a session running here is resumed and continued in another terminal, its pane shows a bar: what's on screen is out of date, and typing there would mix the two. **Reload latest** restarts it from the newest saved conversation
 - **Drag a session** from the sidebar onto a pane's left or right half to open it on that side (or drag a visible one to move it); onto the empty area to open it
-- **Right-click a session**: Rename (F2), Remove from list (Delete — the conversation is kept and shows under Recent), Open beside, Changes, Open code, Stop. Renaming a Recent session pins it under the new name
+- **Right-click a session**: Rename (F2), Remove from list (Delete — hides it from the sidebar; the conversation is kept and comes back if you use it again), Open beside, Changes, Open code, Stop. Renaming a Recent session pins it under the new name
 - **Resizable sidebar**: drag its right edge (180–520 px, remembered); double-click the edge to reset
 - **Context meter** on each pane: how full the session's context window is; amber from 70 %, red from 90 % — time to `/compact`
 - **Saved prompts**: ⚡ on a pane or Alt+1…9 inserts one into Claude's prompt — it's never sent until you press Enter. Edit them from ⚡ → *Edit prompts…* (stored in `prompts.json` next to `sessions.conf`)

@@ -452,3 +452,21 @@ path.clash { fill: none; stroke: #d97757; stroke-width: 2; stroke-dasharray: 3 5
 #peek-slot { flex: 1; min-height: 0; display: flex; }
 #peek-slot > .pane { flex: 1; min-width: 0; }
 #peek-slot .pane-head { box-shadow: inset 3px 0 0 var(--c); }
+
+/* ---- first-run tour ---- */
+#tour { position: fixed; right: 20px; bottom: 20px; z-index: 100; width: 340px; padding: 16px 18px 14px; border-radius: 10px;
+  background: #262626; border: 1px solid #3f3f3f; box-shadow: 0 14px 44px rgba(0,0,0,.55); color: var(--text); }
+#tour[hidden] { display: none; }
+.tour-count { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+#tour h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+#tour p { margin: 0 0 14px; font-size: 12.5px; line-height: 1.55; color: #d6d6d6; }
+#tour .t-busy { color: var(--busy); } #tour .t-att { color: var(--accent); }
+.tour-buttons { display: flex; align-items: center; gap: 6px; }
+.tour-gap { flex: 1; }
+.tour-buttons button { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #3a3a3a; background: #2e2e2e; color: var(--text); font-size: 12px; }
+.tour-buttons button:hover { background: #363636; }
+.tour-buttons button[hidden] { display: none; }
+.tour-buttons .primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.tour-buttons .tour-skip { border-color: transparent; background: none; color: var(--muted); }
+.tour-target { outline: 2px solid var(--accent) !important; outline-offset: 2px; border-radius: 6px; position: relative; z-index: 50; }
+#stage.tour-target, #list.tour-target { outline-offset: -3px; }

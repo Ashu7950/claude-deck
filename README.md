@@ -26,6 +26,8 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 
 ## Board view
 
+A short tour of the main features opens on first launch; replay it from ⚙ → *Show the tour*.
+
 Switch with **Workspace | Board** at the top of the sidebar, or **Ctrl+Shift+B**.
 
 - Every running session is a card with a read-only view of its terminal (scroll it with the wheel; ⤢ makes it bigger), its state and context use. Cards waiting for you have an orange outline.

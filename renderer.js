@@ -1045,6 +1045,7 @@ document.getElementById('settings').addEventListener('click', async (e) => {
     { label: 'Start at login', check: st.startAtLogin, title: 'Starts hidden; open it with the hotkey or the tray icon', run: toggle('startAtLogin') },
     '-',
     { label: 'Saved prompts…', run: openPromptsDialog },
+    { label: 'Show the tour', title: 'A quick walk through what Claude Deck can do', run: () => showTour() },
     { label: `Show/hide from anywhere`, hint: st.hotkeyLabel, run: () => {} },
     '-',
     { label: 'Quit Claude Deck', hint: 'Ctrl+Q', run: () => deck.quit() },

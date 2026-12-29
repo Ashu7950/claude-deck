@@ -2,6 +2,10 @@
 
 Keep watch over all your [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions in one window: a side panel lists them, a click resumes one, and you can watch up to four side by side.
 
+![SessionLookout demo: four services of a coffee shop, a Claude session for each](docs/demo.gif)
+
+[Watch it as a video](docs/demo.mp4) (71 seconds, sharper). The project is made up and Claude's replies are scripted; the app is the real one.
+
 - **Side panel** grouped by project folder, each session with its own colour
 - **Status at a glance**: blue = working · green = idle · orange = finished while you were elsewhere · hollow = not started
 - **Split view**: Ctrl+click (or ⧉) to show a session beside the current one, up to 4 (2 side by side, 3 = one tall + two stacked, 4 = 2×2)
@@ -109,6 +113,10 @@ npm run dist:win          # on Windows: installer + portable exe
 Node 22. `node-pty` (the terminal) is a native module built against Node's stable N-API, so the build `npm ci` produces runs in Electron as is — no electron-rebuild step (which also fails with the g++ 9 of Ubuntu 20.04).
 
 `SESSION_LOOKOUT_SELFTEST=1` starts the first listed session headless, prints its output and exits; CI uses it to check the packaged app on both systems. `SESSION_LOOKOUT_CONF` and `SESSION_LOOKOUT_CLAUDE` override the list file and the `claude` binary.
+
+### Demo
+
+`scripts/demo/record.sh` records `docs/demo.gif` and `docs/demo.mp4` again, for example after the look changes. The story is in `scripts/demo/story.js`. Nothing opens on your screen; it needs ffmpeg.
 
 ### Windows build on Linux (no CI)
 

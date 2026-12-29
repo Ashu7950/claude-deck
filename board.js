@@ -216,6 +216,7 @@ async function openPeek(key) {
   peekSlot.appendChild(v.pane);
   v.pane.hidden = false;
   v.pane.classList.add('peeking');
+  v.pane.querySelector('.pane-title').textContent = shortTitle(s);
   peekEl.hidden = false;
   v.unseen = false;
   renderItem(key);

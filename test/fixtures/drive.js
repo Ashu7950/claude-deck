@@ -23,6 +23,8 @@ app.whenReady().then(async () => {
   seen.button = await ev(`document.getElementById('board-next').hidden ? '' : document.getElementById('board-next').textContent`);
   seen.away = await ev(`isAway(sessions[0].key)`);
   // Its pop-up is what's on screen now: finishing there is not news, for the other one it is.
+  await ev(`openPeek(sessions[1].key); 0`); await sleep(300);
+  seen.popupTitle = await ev(`document.querySelector('#peek .pane-title').textContent`); // never opened in the workspace
   await ev(`openPeek(sessions[0].key); 0`); await sleep(300);
   await say(0, 'two'); await say(1, 'three'); await sleep(3500);
   seen.popup = [await cls(0), await cls(1)];

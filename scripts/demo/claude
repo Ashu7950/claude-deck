@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+'use strict';
+// A stand-in for Claude Code, for the demo: shows the saved conversation, then plays the
+// scripted replies from story.js. The edits are really made and the conversation is really
+// saved, so the app around it works as it does with the real thing.
+const fs = require('fs');
+const path = require('path');
+const me = require('./story').find((s) => s.dir === path.basename(process.cwd()));
+const file = path.join(process.env.HOME, '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${me.sid}.jsonl`);
+const replies = [...me.replies];
+const log = me.history.map(([who, text]) => ({ who, text }));
+let input = ''; let working = 0; let below = 0; let spin = 0;
+
+const tidy = (t) => t.replaceAll(process.env.HOME, '~');
+function wrap(text, width) {
+  const out = [];
+  for (const para of tidy(text).split('\n')) {
+    let line = '';
+    for (let word of para.split(' ')) {
+      while (word.length > width) { if (line) { out.push(line); line = ''; } out.push(word.slice(0, width)); word = word.slice(width); }
+      if (line && line.length + 1 + word.length > width) { out.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+const cols = () => process.stdout.columns || 100;
+function lines(e) {
+  if (e.who === 'tool') return ['', `\x1b[32m●\x1b[0m \x1b[1m${e.name}\x1b[0m(${tidy(e.what)})`, `\x1b[90m  ⎿  ${e.result}\x1b[0m`];
+  const [mark, on, off] = e.who === 'you' ? ['❯', '\x1b[48;5;237m', '\x1b[0m'] : ['●', '', ''];
+  return ['', ...wrap(e.text, cols() - 4).map((l, i) => `${on}${i ? ' ' : mark} ${l}${off}`)];
+}
+function bottom() {
+  const rule = `\x1b[90m${'─'.repeat(cols() - 1)}\x1b[0m`;
+  const typed = wrap(input, cols() - 5);
+  return [...(working ? ['', `\x1b[38;5;209m${'✶✸✹✺✹✷'[spin++ % 6]} Working… \x1b[90m(${Math.round((Date.now() - working) / 1000)}s)\x1b[0m`] : []), '', rule,
+    ...typed.map((l, i) => `${i ? '  ' : '❯\u00a0'}${l}${i === typed.length - 1 ? '\x1b[7m \x1b[0m' : ''}`), rule];
+}
+const erase = () => (below ? `\r${below > 1 ? `\x1b[${below - 1}A` : ''}\x1b[J` : '');
+function draw(added = []) {
+  const b = bottom();
+  process.stdout.write(`\x1b[?25l${erase()}${added.flatMap(lines).map((l) => `${l}\r\n`).join('')}${b.join('\r\n')}`);
+  below = b.length;
+}
+function redraw() { process.stdout.write('\x1b[2J\x1b[3J\x1b[H'); below = 0; draw(log); }
+const add = (e) => { log.push(e); draw([e]); };
+const save = (type, content) => fs.appendFileSync(file, `${JSON.stringify({ type, cwd: process.cwd(), message: { role: type, model: 'demo', content, usage: type === 'assistant' ? { input_tokens: (me.used += 2500), output_tokens: 400 } : undefined } })}\n`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function answer(text) {
+  add({ who: 'you', text }); save('user', text);
+  working = Date.now();
+  const timer = setInterval(() => draw(), 150);
+  for (const step of replies.shift() || [{ say: 'Done.', wait: 1500 }]) {
+    await sleep(step.wait);
+    if (step.say) { add({ who: 'claude', text: step.say }); save('assistant', [{ type: 'text', text: step.say }]); continue; }
+    let result = step.result || 'done';
+    if (step.file) {
+      const f = path.resolve(step.file);
+      let now = step.text || fs.readFileSync(f, 'utf8');
+      for (const [a, b] of step.edits || []) { if (!now.includes(a)) throw new Error(`story.js: nothing to change in ${step.file}`); now = now.replace(a, () => b); }
+      fs.writeFileSync(f, now);
+      result = step.text ? `Wrote ${now.split('\n').length - 1} lines` : 'Updated';
+      save('assistant', [{ type: 'tool_use', id: `toolu_${Date.now()}`, name: step.tool, input: { file_path: f } }]);
+    }
+    add({ who: 'tool', name: step.tool, what: step.what || step.file, result });
+  }
+  clearInterval(timer); working = 0; draw();
+}
+
+process.stdin.setRawMode(true);
+process.stdout.write('\x1b[?2004h');
+process.stdin.on('data', (d) => {
+  const t = d.toString().replace(/\x1b\[20[01]~/g, '');
+  if (t === '\x03') process.exit(0);
+  if (t.startsWith('\x1b')) return;
+  if (t === '\r') { const ask = input.trim(); input = ''; if (ask && !working) answer(ask); return; }
+  input += t; draw();
+});
+process.stdout.on('resize', redraw);
+redraw();

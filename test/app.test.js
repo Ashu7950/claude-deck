@@ -34,6 +34,7 @@ async function run(t, root, home) {
     assert.match(seen.button, /^1 needs you/);
     assert.equal(seen.away, true);
   });
+  await t.test('the pop-up shows which session it is', () => assert.equal(seen.popupTitle, 'Two'));
   await t.test('the pop-up counts as seen, other cards do not', () => assert.deepEqual(seen.popup, ['ready', 'attention']));
   await t.test('back in the workspace, only hidden sessions still ask', () => assert.deepEqual(seen.backInWorkspace, ['ready', 'attention']));
   await t.test('web links open, others do not', () => assert.deepEqual(seen.opened, ['https://example.com/x']));

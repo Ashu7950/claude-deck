@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync, spawn } = require('child_process');
-const { writeSafe, commandFor, webUrl, claimInstance } = require('../system');
+const { writeSafe, commandFor, webUrl, newerVersion, claimInstance } = require('../system');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-system-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -65,4 +65,9 @@ test('a second copy is refused and wakes the first; the claim ends with the proc
   await heard('show');
   p.kill('SIGKILL'); await new Promise((r) => p.once('close', r));
   assert.equal(await claimInstance(name, () => {}), true);
+});
+
+test('only a later version counts as new', () => {
+  for (const [a, b] of [['v0.10.0', '0.9.9'], ['1.0.0', '0.9.9'], ['0.3.8', '0.3.7']]) { assert.equal(newerVersion(a, b), true); assert.equal(newerVersion(b, a), false); }
+  for (const a of ['0.3.7', '', 'nightly', '1.0.0-beta', undefined]) assert.equal(newerVersion(a, '0.3.7'), false);
 });

@@ -121,6 +121,10 @@ git push --follow-tags
 
 Linux builds run in a Debian 11 container, so the app needs only glibc ≤ 2.31; `npm run check-glibc` enforces that for the native module.
 
+## New versions
+
+When the app starts, and once a day after that, it asks GitHub for the latest release and shows a small notice if there is one. Nothing is downloaded or installed by itself, and nothing about you or your sessions is sent. Turn it off in ⚙ → *Tell me about new versions*.
+
 ## Tests
 
 `npm test` checks the session-file reading, the operating-system parts, and the real app window with a stand-in for Claude. It uses its own temporary home folder, so your sessions and settings aren't touched. The app test needs Linux with a display.

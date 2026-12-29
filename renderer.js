@@ -1055,6 +1055,7 @@ document.getElementById('settings').addEventListener('click', async (e) => {
     { label: 'Notifications', check: st.notifications, title: 'A system notification when a session finishes while you are looking elsewhere', run: toggle('notifications') },
     { label: 'Keep running when closed', check: st.closeToTray, title: 'Closing the window hides it; sessions keep running. Quit with Ctrl+Q.', run: toggle('closeToTray') },
     { label: 'Start at login', check: st.startAtLogin, title: 'Starts hidden; open it with the hotkey or the tray icon', run: toggle('startAtLogin') },
+    { label: 'Tell me about new versions', check: st.updateCheck, title: 'Asks GitHub once a day and when the app starts. Nothing is installed by itself.', run: async () => { await toggle('updateCheck')(); checkUpdate(); } },
     '-',
     { label: 'Saved prompts…', run: openPromptsDialog },
     { label: 'Show the tour', title: 'A quick walk through what Claude Deck can do', run: () => showTour() },
@@ -1063,6 +1064,22 @@ document.getElementById('settings').addEventListener('click', async (e) => {
     { label: 'Quit Claude Deck', hint: 'Ctrl+Q', run: () => deck.quit() },
   ]);
 });
+
+// ---- new version notice ---------------------------------------------------------
+
+let newVersion = '';
+async function checkUpdate() {
+  newVersion = await deck.checkUpdate();
+  document.getElementById('update').hidden = !newVersion || localStorage.getItem('skipVersion') === newVersion;
+  document.getElementById('update-text').textContent = `Version ${newVersion} is available`;
+}
+document.getElementById('update-get').addEventListener('click', () => deck.openUpdate());
+document.getElementById('update-close').addEventListener('click', () => {
+  localStorage.setItem('skipVersion', newVersion);
+  document.getElementById('update').hidden = true;
+});
+checkUpdate();
+setInterval(checkUpdate, 24 * 3600 * 1000);
 
 // ---- pty events ----------------------------------------------------------------
 

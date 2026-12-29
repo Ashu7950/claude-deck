@@ -38,5 +38,9 @@ async function run(t, root, home) {
   await t.test('back in the workspace, only hidden sessions still ask', () => assert.deepEqual(seen.backInWorkspace, ['ready', 'attention']));
   await t.test('web links open, others do not', () => assert.deepEqual(seen.opened, ['https://example.com/x']));
   await t.test('a failed save tells you and keeps the list', () => assert.deepEqual(seen.failedSave, { told: true, kept: true }));
+  await t.test('a new version is mentioned once, quietly', () => {
+    assert.deepEqual(seen.update, ['Version 99.0.0 is available', '', 'Version 99.0.1 is available', '']);
+    assert.deepEqual(seen.updateLink, ['https://github.com/Ashu7950/claude-deck/releases/latest']);
+  });
   await t.test('handovers are private and keep pasted text', () => assert.deepEqual(seen.handover, { file: '600', folder: '700', text: true }));
 }

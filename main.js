@@ -1,14 +1,14 @@
 // Claude Deck — main process.
 // Reads ~/.config/claude-workspace/sessions.conf, runs each Claude session in a
 // pseudo-terminal on demand, and relays its I/O to the window.
-const { app, BrowserWindow, ipcMain, shell, dialog, Notification, Tray, Menu, nativeImage, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Notification, Tray, Menu, nativeImage, globalShortcut, net } = require('electron');
 const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const { readMeta, conversationTurns, readPreview, editedFiles } = require('./transcript');
-const { writeSafe, commandFor, webUrl, claimInstance } = require('./system');
+const { writeSafe, commandFor, webUrl, newerVersion, claimInstance } = require('./system');
 
 // Tests point this at a scratch folder so they never touch your real settings.
 if (process.env.CLAUDE_DECK_USER_DATA) app.setPath('userData', process.env.CLAUDE_DECK_USER_DATA);
@@ -401,7 +401,7 @@ ipcMain.handle('list:save', (_e, { entries }) => {
 // ---- settings (userData/settings.json) ---------------------------------------
 // Tests run extra copies next to your real one: no single-instance lock, tray or hotkey then.
 const TEST_MODE = !!(process.env.CLAUDE_WORKSPACE_CONF || process.env.CLAUDE_DECK_SELFTEST || process.env.CLAUDE_DECK_SMOKE_WINDOW);
-const DEFAULT_SETTINGS = { notifications: true, closeToTray: true, hotkey: 'CommandOrControl+Alt+D', startAtLogin: false };
+const DEFAULT_SETTINGS = { notifications: true, closeToTray: true, hotkey: 'CommandOrControl+Alt+D', startAtLogin: false, updateCheck: true };
 let settings = { ...DEFAULT_SETTINGS };
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
@@ -502,12 +502,27 @@ ipcMain.on('attention', (_e, { count }) => {
 ipcMain.on('app:quit', quitApp);
 ipcMain.handle('settings:get', () => ({ ...settings, hotkeyLabel: settings.hotkey.replace('CommandOrControl', 'Ctrl'), tray: !!tray }));
 ipcMain.handle('settings:set', (_e, patch) => {
-  for (const k of ['notifications', 'closeToTray', 'startAtLogin']) if (k in patch) settings[k] = !!patch[k];
+  for (const k of ['notifications', 'closeToTray', 'startAtLogin', 'updateCheck']) if (k in patch) settings[k] = !!patch[k];
   saveSettings();
   if ('startAtLogin' in patch) applyLoginItem();
   buildTrayMenu();
   return settings;
 });
+
+// ---- new version? ----------------------------------------------------------------
+// Asks GitHub for the latest release; nothing about you or your sessions is sent. Only
+// tells you: nothing is downloaded or installed. Offline or no release: stays quiet.
+const REPO = 'Ashu7950/claude-deck';
+ipcMain.handle('update:check', async () => {
+  if (!settings.updateCheck) return '';
+  try {
+    const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return '';
+    const tag = String((await r.json()).tag_name || '');
+    return newerVersion(tag, app.getVersion()) ? tag.replace(/^v/, '') : '';
+  } catch { return ''; }
+});
+ipcMain.on('update:open', () => shell.openExternal(`https://github.com/${REPO}/releases/latest`));
 
 // ---- git status per folder -----------------------------------------------------
 const gitCache = new Map(); // dir -> { at, value }

@@ -120,3 +120,7 @@ git push --follow-tags
 ```
 
 Linux builds run in a Debian 11 container, so the app needs only glibc ≤ 2.31; `npm run check-glibc` enforces that for the native module.
+
+## Tests
+
+`npm test` checks the session-file reading, the operating-system parts, and the real app window with a stand-in for Claude. It uses its own temporary home folder, so your sessions and settings aren't touched. The app test needs Linux with a display.

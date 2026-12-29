@@ -15,6 +15,10 @@ let shown = [];           // sessions on screen, in layout order (1–4)
 const MAX_PANES = 4;
 const views = new Map(); // key -> { term, fit, pane, el, state, unseen, lastOutput, quietTimer }
 const isShown = (key) => shown.includes(key);
+// Really in front of you: on the board only the pop-up is, whatever the workspace has open.
+const popupKey = () => (typeof peekKey === 'undefined' ? null : peekKey);
+const onScreen = (key) => (document.body.classList.contains('board-mode') ? popupKey() === key : isShown(key));
+const focusedKey = () => (document.body.classList.contains('board-mode') ? popupKey() : activeKey);
 
 // state: 'idle' (not started) | 'busy' (output flowing) | 'ready' (running, quiet) | 'exited' | 'missing'
 function setState(key, state) {
@@ -79,14 +83,16 @@ function viewFor(key) {
     cursorBlink: true,
     scrollback: 10000,
     allowProposedApi: true,
+    // The text of a link can say anything, so show where it really goes. (xterm only offers http and https.)
+    linkHandler: { activate: (_e, url) => { if (window.confirm(`Open this link in your browser?\n\n${url}`)) deck.openLink(url); } },
     theme: { background: '#1e1e1e', foreground: '#d4d4d4', cursor: '#d4d4d4', selectionBackground: '#264f78' },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(el);
-  term.onData((d) => deck.write(key, d));
+  term.onData((d) => { if (d.includes('\r')) views.get(key).asked = true; deck.write(key, d); });
   term.onResize(({ cols, rows }) => deck.resize(key, cols, rows));
-  term.onBell(() => { const v = views.get(key); if (v && isAway(key)) { if (!isShown(key)) v.unseen = true; notifyFinished(key, 'needs your attention'); renderItem(key); } });
+  term.onBell(() => { const v = views.get(key); if (v && isAway(key)) { if (!onScreen(key)) v.unseen = true; notifyFinished(key, 'needs your attention'); renderItem(key); } });
   // Ctrl+Shift+C / Ctrl+Shift+V copy & paste, like GNOME Terminal.
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
@@ -115,8 +121,8 @@ async function ensureStarted(key) {
   if (v.state === 'idle' || v.state === 'exited') {
     fitEvenIfHidden(v);
     v.term.reset();
+    Object.assign(v, { asked: false, settled: false, startedAt: Date.now() });
     const ok = await deck.start(key, v.term.cols, v.term.rows);
-    v.startedAt = Date.now();
     setState(key, ok ? 'busy' : 'missing');
     if (ok) saveWorkspace();
   }
@@ -440,12 +446,12 @@ setSideWidth(Number(localStorage.getItem('sideWidth')) || SIDE_DEFAULT, false);
 
 // Alt+1…9: insert saved prompt N into the focused session.
 window.addEventListener('keydown', (e) => {
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code) || !activeKey) return;
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code) || !focusedKey()) return;
   if (document.querySelector('dialog[open]')) return;
   const p = prompts[Number(e.code.slice(5)) - 1];
   if (!p) return;
   e.preventDefault(); e.stopPropagation();
-  insertPrompt(activeKey, p.text);
+  insertPrompt(focusedKey(), p.text);
 }, true);
 loadPrompts();
 document.getElementById('restore').addEventListener('click', restoreWorkspace);
@@ -524,13 +530,13 @@ async function reloadSession(key) {
 deck.onExternal(({ key }) => {
   staleBar(key);
   const s = sessions.find((x) => x.key === key);
-  if (s && !isShown(key)) notifyFinished(key, 'continued in another terminal — reload it before typing here');
+  if (s && !onScreen(key)) notifyFinished(key, 'continued in another terminal — reload it before typing here');
 });
 
 // ---- notifications + attention count --------------------------------------------
 
 // "Away" from a session: it isn't on screen, or the whole window isn't in front.
-const isAway = (key) => !isShown(key) || !document.hasFocus();
+const isAway = (key) => !onScreen(key) || !document.hasFocus();
 
 function notifyFinished(key, what) {
   const s = sessions.find((x) => x.key === key);
@@ -547,9 +553,10 @@ function updateAttention() {
 deck.onFocusSession(({ key }) => { if (sessions.some((s) => s.key === key)) select(key); });
 window.addEventListener('focus', () => {
   // Coming back to the window counts as seeing what's on screen.
-  for (const k of shown) { const v = views.get(k); if (v) v.unseen = false; }
+  seenOnScreen();
   renderList();
 });
+function seenOnScreen() { for (const [k, v] of views) if (onScreen(k)) v.unseen = false; }
 
 // ---- restore last workspace ----------------------------------------------------
 // Remembers which sessions were running and the pane layout; offered on launch.
@@ -907,6 +914,11 @@ stageEl.addEventListener('drop', async (e) => {
 
 // ---- right-click on a session: rename, remove, … ------------------------------------
 
+async function saveList(entries) {
+  const res = await deck.saveList(entries);
+  if (res?.error) window.alert(res.error);
+  return res;
+}
 function pinnedEntries() {
   return sessions.filter((s) => !s.recent).map((s) => ({ title: s.title, folder: s.folder, sid: s.sid, account: s.accountField }));
 }
@@ -932,9 +944,9 @@ async function renameSession(s, li) {
         await deck.pin(s.key);                       // renaming a recent session pins it under the new name
         const res = await deck.list();
         const entries = res.sessions.filter((x) => !x.recent).map((x) => ({ title: x.sid === s.sid ? title : x.title, folder: x.folder, sid: x.sid, account: x.accountField }));
-        await deck.saveList(entries);
+        await saveList(entries);
       } else {
-        await deck.saveList(pinnedEntries().map((e) => (e.sid === s.sid && e.folder === s.folder ? { ...e, title } : e)));
+        await saveList(pinnedEntries().map((e) => (e.sid === s.sid && e.folder === s.folder ? { ...e, title } : e)));
       }
     }
     await load();
@@ -954,7 +966,7 @@ async function removeSession(s) {
   if (running && !window.confirm(`"${s.title}" is running. Stop it and remove it from the sidebar?\n\nThe conversation itself is kept: it comes back if you use it again, e.g. claude --resume.`)) return;
   if (running) await deck.stop(s.key);
   closePane(s.key);
-  if (!s.recent) await deck.saveList(pinnedEntries().filter((e) => !(e.sid === s.sid && e.folder === s.folder)));
+  if (!s.recent) await saveList(pinnedEntries().filter((e) => !(e.sid === s.sid && e.folder === s.folder)));
   await deck.hide(s.sid);
   await load();
   saveWorkspace();
@@ -990,7 +1002,7 @@ listEl.addEventListener('keydown', (e) => {
 let prompts = [];
 async function loadPrompts() { prompts = await deck.getPrompts(); }
 async function insertPrompt(key, text) {
-  if (!isShown(key) || activeKey !== key) await select(key);
+  if (focusedKey() !== key || !onScreen(key)) await select(key);
   const v = views.get(key);
   if (!v || (v.state !== 'busy' && v.state !== 'ready')) return;
   v.term.paste(text);
@@ -1066,7 +1078,11 @@ deck.onData(({ key, data }) => {
     // replay right after a session is resumed.
     const meaningful = v.burst > 1500 && Date.now() - v.startedAt > 8000;
     v.burst = 0;
-    if (!isShown(key)) v.unseen = true;
+    // Drawing its screen after a start isn't Claude finishing something. That's over once it
+    // has settled for a while, or as soon as you've sent it something.
+    const starting = !v.asked && (!v.settled || Date.now() - v.startedAt < 8000);
+    v.settled = true;
+    if (!onScreen(key) && !starting) v.unseen = true;
     setState(key, 'ready');
     if (meaningful && isAway(key)) notifyFinished(key, 'finished — waiting for you');
     refreshUsage([key]);
@@ -1127,7 +1143,7 @@ document.getElementById('list-form').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'save') return;
   e.preventDefault();
   if (draft.some((d) => !d.title.trim())) { rowsEl.querySelector('input:placeholder-shown, input')?.focus(); return; }
-  const res = await deck.saveList(draft.map(({ title, folder, sid, account }) => ({ title, folder, sid, account })));
+  const res = await saveList(draft.map(({ title, folder, sid, account }) => ({ title, folder, sid, account })));
   if (res?.error) return;
   listDlg.close();
   load();

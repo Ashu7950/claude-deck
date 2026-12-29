@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# A stand-in for Claude Code: draws a screen, then answers each line with a question.
+draw() { printf '%s\r\n' "$1"; for i in {1..30}; do printf '%080d\r\n' 0; done; }
+draw 'fake claude ready'
+while IFS= read -r line; do draw "Do you want to do: $line ?"; done

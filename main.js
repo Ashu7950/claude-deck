@@ -7,6 +7,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+const { readMeta, conversationTurns, readPreview, editedFiles } = require('./transcript');
+const { writeSafe, commandFor, webUrl, claimInstance } = require('./system');
 
 // Tests point this at a scratch folder so they never touch your real settings.
 if (process.env.CLAUDE_DECK_USER_DATA) app.setPath('userData', process.env.CLAUDE_DECK_USER_DATA);
@@ -142,34 +144,10 @@ function readSessions() {
 
 // ---- discovery: recent sessions not in the list ---------------------------
 // Claude writes one <id>.jsonl per session under ~/.claude/projects/<folder>/.
-// Each line is JSON; we need the session's folder ("cwd"), a title (the last
-// "custom-title" from /rename, else the last "ai-title"), else the first prompt.
 const RECENT_DAYS = Number(process.env.CLAUDE_DECK_RECENT_DAYS || 7);
 const RECENT_MAX = 80; // the sidebar shows a few per project, the rest behind '+N more'
-const metaCache = new Map(); // file -> { mtimeMs, meta }
 
-function readMeta(file) {
-  const text = fs.readFileSync(file, 'utf8');
-  let cwd = ''; let custom = ''; let ai = ''; let first = '';
-  for (const m of text.matchAll(/"customTitle":"((?:[^"\\]|\\.)*)"/g)) custom = m[1];
-  for (const m of text.matchAll(/"aiTitle":"((?:[^"\\]|\\.)*)"/g)) ai = m[1];
-  for (const line of text.split('\n')) {
-    if (cwd && first) break;
-    if (!line.includes('"cwd"') && !line.includes('"type":"user"')) continue;
-    let o; try { o = JSON.parse(line); } catch { continue; }
-    if (!cwd && typeof o.cwd === 'string') cwd = o.cwd;
-    if (!first && o.type === 'user' && !o.isMeta && !o.isSidechain) {
-      let c = o.message && o.message.content;
-      if (Array.isArray(c)) c = c.filter((x) => x && x.type === 'text').map((x) => x.text).join(' ');
-      if (typeof c === 'string' && c.trim() && !c.trimStart().startsWith('<')) first = c.replace(/\s+/g, ' ').trim();
-    }
-  }
-  const unq = (t) => { try { return JSON.parse(`"${t}"`); } catch { return t; } };
-  const title = custom ? unq(custom) : ai ? unq(ai) : first.slice(0, 60);
-  return { cwd, title, hasPrompt: !!(custom || ai || first) };
-}
-
-function discoverSessions(pinned) {
+async function discoverSessions(pinned) {
   const pinnedIds = new Set(pinned.map((p) => p.sid));
   const since = Date.now() - RECENT_DAYS * 86400e3;
   const found = [];
@@ -197,12 +175,8 @@ function discoverSessions(pinned) {
   const out = [];
   for (const f of found) {
     if (out.length >= RECENT_MAX) break;
-    let c = metaCache.get(f.file);
-    if (!c || c.mtimeMs !== f.mtimeMs) {
-      try { c = { mtimeMs: f.mtimeMs, meta: readMeta(f.file) }; } catch { continue; }
-      metaCache.set(f.file, c);
-    }
-    const { cwd, title, hasPrompt } = c.meta;
+    let meta; try { meta = await readMeta(f.file); } catch { continue; }
+    const { cwd, title, hasPrompt } = meta;
     if (!cwd || !hasPrompt) continue; // empty sessions (opened and closed) are noise
     out.push({
       key: `${cwd}|${f.sid}`, title: title || f.sid.slice(0, 8), folder: tilde(cwd), dir: cwd, sid: f.sid,
@@ -316,17 +290,20 @@ function stopSession(key) {
   if (p) { p.kill(); ptys.delete(key); }
 }
 
-ipcMain.handle('sessions:list', () => {
+// One at a time, so an older answer can't replace a newer one.
+let listing = Promise.resolve();
+ipcMain.handle('sessions:list', () => { listing = listing.catch(() => {}).then(listSessions); return listing; });
+async function listSessions() {
   findAccounts();
   const pinned = readSessions();
-  const recent = discoverSessions(pinned).filter((r) => !pinned.some((p) => p.key === r.key));
+  const recent = (await discoverSessions(pinned)).filter((r) => !pinned.some((p) => p.key === r.key));
   // Keep a running session visible even after it ages out of "recent".
   const keep = sessions.filter((s) => s.recent && ptys.has(s.key)
     && !recent.some((r) => r.key === s.key) && !pinned.some((p) => p.key === s.key || p.sid === s.sid));
   sessions = [...pinned, ...recent, ...keep];
   const accountList = accounts.map((a) => ({ dir: a, label: tilde(a), name: accountName(a), email: accountEmail(a), isDefault: a === DEFAULT_ACCOUNT }));
   return { sessions, accounts: accountList, conf: CONF, running: [...ptys.keys()], recentDays: RECENT_DAYS };
-});
+}
 
 // Pin a discovered session: append it to the list file.
 ipcMain.handle('session:pin', (_e, { key }) => {
@@ -410,8 +387,13 @@ ipcMain.handle('list:save', (_e, { entries }) => {
   while (head.length && !head[head.length - 1].trim()) head.pop();
   const out = [...head, ...(head.length ? [''] : []), ...body, ...(otherComments.length ? ['', ...otherComments] : [])].join('\n') + '\n';
   fs.mkdirSync(path.dirname(CONF), { recursive: true });
-  if (prev) fs.writeFileSync(`${CONF}.bak`, prev);
-  fs.writeFileSync(CONF, out);
+  try {
+    if (prev) writeSafe(`${CONF}.bak`, prev);
+    writeSafe(CONF, out);
+  } catch (e) {
+    log('list save failed:', e.message);
+    return { error: `The session list could not be saved, so it was left as it was: ${e.message}` };
+  }
   return { ok: true };
 });
 
@@ -426,7 +408,7 @@ function loadSettings() {
   try { settings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* defaults */ }
 }
 function saveSettings() {
-  try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); } catch (e) { log('settings save failed:', e.message); }
+  try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); writeSafe(settingsFile(), JSON.stringify(settings, null, 2)); } catch (e) { log('settings save failed:', e.message); }
 }
 
 // ---- window show/hide, tray, hotkey -----------------------------------------
@@ -627,11 +609,14 @@ function openInEditor(target, line) {
   if (!ed.cmd) { shell.openPath(target); return { opened: 'file manager' }; }
   // VS Code-like editors: open the folder (and the file at a line) in one window.
   const args = ed.vscodeLike && line ? ['-g', `${target}:${line}`] : [target];
-  const child = require('child_process').spawn(ed.cmd, args, { detached: true, stdio: 'ignore', shell: IS_WIN, windowsHide: true });
+  const c = commandFor(ed.cmd, args);
+  const child = require('child_process').spawn(c.cmd, c.args, { detached: true, stdio: 'ignore', shell: c.shell, windowsHide: true });
   child.on('error', (e) => { log('editor failed:', e.message); shell.openPath(target); });
   child.unref();
   return { opened: ed.name };
 }
+// Links printed in a terminal open in the normal browser.
+ipcMain.on('link:open', (_e, { url }) => { const u = webUrl(url); if (u) shell.openExternal(u); });
 ipcMain.handle('editor:info', () => findEditor().name);
 ipcMain.handle('editor:open', (_e, { key, file, line }) => {
   const s = sessions.find((x) => x.key === key);
@@ -651,23 +636,12 @@ async function repoRoot(dir) {
   const out = await run('git', ['-C', dir, 'rev-parse', '--show-toplevel']);
   return out ? path.resolve(out.trim()) : '';
 }
-function editedFiles(s) {
-  const file = sessionFile(s.dir, s.sid, s.account);
-  let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
-  const out = new Map(); // path -> edit count
-  const re = /"name":"(?:Edit|Write|MultiEdit|NotebookEdit)","input":\{"(?:file_path|notebook_path)":"((?:[^"\\]|\\.)*)"/g;
-  for (const m of text.matchAll(re)) {
-    let f; try { f = JSON.parse(`"${m[1]}"`); } catch { continue; }
-    f = path.resolve(s.dir, f);
-    out.set(f, (out.get(f) || 0) + 1);
-  }
-  return [...out.entries()].map(([f, edits]) => ({ file: f, edits }));
-}
+const editsOf = (s) => editedFiles(sessionFile(s.dir, s.sid, s.account), s.dir).catch(() => []);
 const STATUS = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', '?': 'new', U: 'conflict' };
 ipcMain.handle('session:changes', async (_e, { key }) => {
   const s = sessions.find((x) => x.key === key);
   if (!s) return { error: 'Session not found.' };
-  const edited = editedFiles(s);
+  const edited = await editsOf(s);
   const roots = new Map(); // dir -> root
   const rootOf = async (d) => { if (!roots.has(d)) roots.set(d, await repoRoot(d)); return roots.get(d); };
   const mainRoot = s.exists ? await rootOf(s.dir) : '';
@@ -705,22 +679,12 @@ ipcMain.handle('session:changes', async (_e, { key }) => {
 });
 // Files that two or more sessions both edited and that still have uncommitted changes
 // (or aren't in git at all): a sign the sessions may be overwriting each other's work.
-const editedCache = new Map(); // conversation file -> { mtimeMs, files }
-function editedFilesCached(s) {
-  const f = sessionFile(s.dir, s.sid, s.account);
-  let st; try { st = fs.statSync(f); } catch { return []; }
-  const c = editedCache.get(f);
-  if (c && c.mtimeMs === st.mtimeMs) return c.files;
-  const files = editedFiles(s).map((x) => x.file);
-  editedCache.set(f, { mtimeMs: st.mtimeMs, files });
-  return files;
-}
 ipcMain.handle('board:overlaps', async (_e, { keys }) => {
   const byFile = new Map(); // file -> [key]
   for (const key of keys) {
     const s = sessions.find((x) => x.key === key);
     if (!s || s.sid === 'latest') continue;
-    for (const f of editedFilesCached(s)) {
+    for (const { file: f } of await editsOf(s)) {
       if (!byFile.has(f)) byFile.set(f, []);
       if (!byFile.get(f).includes(key)) byFile.get(f).push(key);
     }
@@ -779,46 +743,15 @@ ipcMain.handle('changes:diff', async (_e, { file }) => {
 // ---- saved prompts (~/.config/claude-workspace/prompts.json) ------------------
 // ---- board: card previews + handing context from one session to another --------------
 
-// The conversation as plain text turns: what you typed and what Claude wrote back.
-// Tool calls, tool output, slash commands and sub-agent chatter are left out.
-function conversationTurns(file) {
-  let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
-  const turns = [];
-  for (const line of text.split('\n')) {
-    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
-    let o; try { o = JSON.parse(line); } catch { continue; }
-    if (o.isMeta || o.isSidechain || !o.message) continue;
-    const who = o.type === 'assistant' ? 'claude' : o.type === 'user' ? 'you' : '';
-    if (!who) continue;
-    let c = o.message.content;
-    if (Array.isArray(c)) c = c.filter((x) => x && x.type === 'text' && typeof x.text === 'string').map((x) => x.text).join('\n');
-    if (typeof c !== 'string') continue;
-    c = c.trim();
-    if (!c || (who === 'you' && c.startsWith('<'))) continue; // slash commands, command output, reminders
-    const last = turns[turns.length - 1];
-    if (last && last.who === who) last.text += `\n\n${c}`; else turns.push({ who, text: c });
-  }
-  return turns;
-}
-
-// Last thing said in each session, for the cards on the board (cached by file mtime).
-const previewCache = new Map(); // file -> { mtimeMs, value }
-ipcMain.handle('session:preview', (_e, { keys }) => {
+// Last thing said in each session, for the cards on the board.
+ipcMain.handle('session:preview', async (_e, { keys }) => {
   const out = {};
   for (const key of keys) {
     const s = sessions.find((x) => x.key === key);
     if (!s || s.sid === 'latest') continue;
     const file = sessionFile(s.dir, s.sid, s.account);
     let st; try { st = fs.statSync(file); } catch { continue; }
-    const c = previewCache.get(file);
-    if (c && c.mtimeMs === st.mtimeMs) { out[key] = c.value; continue; }
-    const turns = conversationTurns(file);
-    const lastClaude = [...turns].reverse().find((t) => t.who === 'claude');
-    const lastYou = [...turns].reverse().find((t) => t.who === 'you');
-    const clip = (t) => (t ? t.text.replace(/\s+/g, ' ').slice(0, 280) : '');
-    const value = { claude: clip(lastClaude), you: clip(lastYou), at: st.mtimeMs, turns: turns.length };
-    previewCache.set(file, { mtimeMs: st.mtimeMs, value });
-    out[key] = value;
+    try { out[key] = { ...(await readPreview(file)), at: st.mtimeMs }; } catch { /* unreadable: no preview */ }
   }
   return out;
 });
@@ -832,7 +765,7 @@ const SUMMARY_PROMPT = 'Write a handover note about this conversation for anothe
 
 function snapshotText(s, turns) {
   let body = '';
-  const parts = turns.map((t) => `### ${t.who === 'you' ? 'User' : 'Claude'}\n\n${t.text}\n`);
+  const parts = turns.map((t) => `### ${{ you: 'User', claude: 'Claude', summary: 'Summary of the earlier conversation (written by Claude)' }[t.who]}\n\n${t.text}\n`);
   let kept = 0; let size = 0;
   for (let i = parts.length - 1; i >= 0 && size + parts[i].length <= HANDOFF_MAX_CHARS; i--) { size += parts[i].length; kept++; }
   kept = Math.max(kept, Math.min(1, parts.length));
@@ -850,8 +783,8 @@ function runSummary(s) {
     // The prompt must come before --tools: a value after `--tools ""` is read as more tool names.
     const args = ['-p', SUMMARY_PROMPT, '--resume', s.sid, '--fork-session', '--no-session-persistence', '--tools', ''];
     const env = accountEnv({ ...process.env }, s.account || DEFAULT_ACCOUNT);
-    const useShell = IS_WIN && /\.(cmd|bat)$/i.test(CLAUDE);
-    execFile(CLAUDE, useShell ? args.map((a) => shq(a)) : args, { cwd: s.dir, env, timeout: 240000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: useShell },
+    const c = commandFor(CLAUDE, args);
+    execFile(c.cmd, c.args, { cwd: s.dir, env, timeout: 240000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: c.shell },
       (err, stdout, stderr) => {
         const text = String(stdout || '').trim();
         if (err && !text) resolve({ error: (String(stderr || '').trim().split('\n').pop() || err.message).slice(0, 300) });
@@ -866,9 +799,9 @@ ipcMain.handle('context:handoff', async (_e, { from, mode }) => {
   if (s.sid === 'latest') return { error: 'This entry follows "the latest session" in its folder; pin the actual session to hand it over.' };
   const file = sessionFile(s.dir, s.sid, s.account);
   if (!fs.existsSync(file)) return { error: 'This session has no saved conversation yet.' };
-  const turns = conversationTurns(file);
+  const turns = await conversationTurns(file);
   if (!turns.length) return { error: 'This session has no conversation to hand over yet.' };
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 13);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
   const head = `# Handover from another Claude session\n\n- Session: ${s.title}\n- Folder: ${s.dir}\n- Session id: ${s.sid}\n- Written: ${new Date().toLocaleString()}\n`;
   let content; let truncated = false;
   if (mode === 'summary') {
@@ -882,7 +815,9 @@ ipcMain.handle('context:handoff', async (_e, { from, mode }) => {
     content = `${head}- Kind: the conversation's messages (tool calls and their output left out)${truncated ? ', most recent part' : ''}\n\n---\n\n${snap.body}`;
   }
   try {
-    fs.mkdirSync(HANDOFFS, { recursive: true });
+    // Private, like Claude's own session files: other users of this computer can't read them.
+    fs.mkdirSync(HANDOFFS, { recursive: true, mode: 0o700 });
+    fs.chmodSync(HANDOFFS, 0o700);
     // Old handovers are only useful for a while; clear ones over 30 days old.
     for (const f of fs.readdirSync(HANDOFFS)) {
       const fp = path.join(HANDOFFS, f);
@@ -890,7 +825,7 @@ ipcMain.handle('context:handoff', async (_e, { from, mode }) => {
     }
     const slug = s.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'session';
     const out = path.join(HANDOFFS, `${slug}-${stamp}${mode === 'summary' ? '-summary' : ''}.md`);
-    fs.writeFileSync(out, content);
+    writeSafe(out, content, 0o600);
     return { file: out, chars: content.length, truncated, title: s.title, folder: s.folder };
   } catch (e) {
     return { error: `Could not write the handover file: ${e.message}` };
@@ -911,7 +846,7 @@ ipcMain.handle('prompts:save', (_e, { prompts }) => {
   const clean = (prompts || []).map((p) => ({ name: String(p.name || '').trim().slice(0, 60), text: String(p.text || '') }))
     .filter((p) => p.name && p.text.trim());
   fs.mkdirSync(path.dirname(PROMPTS), { recursive: true });
-  fs.writeFileSync(PROMPTS, JSON.stringify(clean, null, 2) + '\n');
+  writeSafe(PROMPTS, JSON.stringify(clean, null, 2) + '\n');
   return clean;
 });
 
@@ -962,8 +897,8 @@ function createWindow() {
       app.exit(ok && pty ? 0 : 1);
     }, 1500));
   }
-  // Links printed in a terminal open in the normal browser, never inside the app.
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  // Nothing opens inside the app; links in a terminal go through link:open.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 }
 
@@ -997,8 +932,12 @@ if (!TEST_MODE && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', showWindow);
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     if (process.env.CLAUDE_DECK_SELFTEST) { selfTest(); return; }
+    if (!TEST_MODE) {
+      const id = crypto.createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 16);
+      if (!(await claimInstance(`claude-deck-${id}`, showWindow))) { app.quit(); return; }
+    }
     loadSettings();
     createWindow();
     setupTray();

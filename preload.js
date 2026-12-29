@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('deck', {
   attention: (count) => ipcRenderer.send('attention', { count }),
   quit: () => ipcRenderer.send('app:quit'),
   onExternal: (fn) => ipcRenderer.on('session:external', (_e, m) => fn(m)),
+  openLink: (url) => ipcRenderer.send('link:open', { url }),
   editorName: () => ipcRenderer.invoke('editor:info'),
   openEditor: (key, file, line) => ipcRenderer.invoke('editor:open', { key, file, line }),
   changes: (key) => ipcRenderer.invoke('session:changes', { key }),

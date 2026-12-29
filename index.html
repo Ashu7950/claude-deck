@@ -18,6 +18,10 @@
         <button id="settings" class="icon" title="Settings">⚙</button>
       </span>
     </header>
+    <div id="view-toggle" role="group" aria-label="View" title="Switch view (Ctrl+Shift+B)">
+      <button type="button" data-view="workspace">Workspace</button>
+      <button type="button" data-view="board">Board</button>
+    </div>
     <div class="filter-box">
       <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14" stroke-linecap="round"/></svg>
       <input id="filter" placeholder="Filter sessions" autocomplete="off" spellcheck="false" title="Filter by title or project (Ctrl+Shift+F)">
@@ -37,6 +41,32 @@
       <p class="hint">Ctrl+click a session (or ⧉) to see it beside another · up to 4 at once</p>
       <p class="hint">Ctrl+1…9 jumps to a session · Ctrl+Shift+1…9 opens it beside · Ctrl+Tab cycles</p>
       <p class="hint">Ctrl+Shift+F filters · Ctrl+Shift+K finds a session · Alt+1…9 inserts a saved prompt · Ctrl+Alt+D shows/hides from anywhere</p>
+    </div>
+  </main>
+  <main id="board">
+    <div class="board-bar">
+      <span class="board-hint">Drag cards to arrange · drag a card's <span class="port-demo"></span> onto another to connect · double-click to open</span>
+      <span id="board-status" hidden></span>
+      <span class="board-tools">
+        <button type="button" id="board-zoom-out" title="Zoom out (Ctrl+scroll)">−</button>
+        <span id="board-zoom">100%</span>
+        <button type="button" id="board-zoom-in" title="Zoom in (Ctrl+scroll)">+</button>
+        <button type="button" id="board-fit" title="Fit everything in view">Fit</button>
+      </span>
+    </div>
+    <div id="board-canvas" tabindex="0">
+      <div id="board-world">
+        <svg id="board-links" width="1" height="1" aria-hidden="true">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d8590"/></marker>
+            <marker id="arrow-sel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4fa3e0"/></marker>
+          </defs>
+        </svg>
+      </div>
+      <div id="board-empty">
+        <p>No sessions on the board yet.</p>
+        <p class="hint">Running sessions appear here by themselves. Drag any session from the sidebar to add it.</p>
+      </div>
     </div>
   </main>
   <dialog id="new-dialog">
@@ -108,5 +138,6 @@
   <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="renderer.js"></script>
+  <script src="board.js"></script>
 </body>
 </html>

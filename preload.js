@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('deck', {
   pin: (key) => ipcRenderer.invoke('session:pin', { key }),
   hide: (sid) => ipcRenderer.invoke('session:hide', { sid }),
   create: (title, dir, account) => ipcRenderer.invoke('session:create', { title, dir, account }),
+  preview: (keys) => ipcRenderer.invoke('session:preview', { keys }),
+  handoff: (from, mode) => ipcRenderer.invoke('context:handoff', { from, mode }),
   pickFolder: (start) => ipcRenderer.invoke('folder:pick', { start }),
   onData: (fn) => ipcRenderer.on('pty:data', (_e, m) => fn(m)),
   onExit: (fn) => ipcRenderer.on('pty:exit', (_e, m) => fn(m)),

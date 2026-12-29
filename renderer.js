@@ -160,6 +160,7 @@ function layoutPanes(refit = true) {
 // beside = true (Ctrl+click / ⧉): add it as another pane.
 async function select(key, beside = false) {
   if (!key) return;
+  if (typeof setMode === 'function' && document.body.classList.contains('board-mode')) setMode('workspace');
   const target = sessions.find((x) => x.key === key);
   if (target && activeElsewhere(target)
       && !window.confirm(`"${target.title}" was active ${ago(target.mtimeMs)} ago and may still be open in another terminal.\n\nOpening it here too can mix up the conversation. Open it anyway?`)) return;
@@ -217,6 +218,7 @@ function renderItem(key) {
   const pane = views.get(key)?.pane;
   if (pane && !pane.hidden) pane.querySelector('.pane-head').className = `pane-head ${st.cls}`;
   updateAttention();
+  if (typeof boardUpdate === 'function') boardUpdate(key);
 }
 
 // ---- Claude accounts -------------------------------------------------------------
@@ -449,9 +451,18 @@ document.getElementById('restore').addEventListener('click', restoreWorkspace);
 
 function handleNavKey(e) {
   if (e.type !== 'keydown' || !e.ctrlKey || e.altKey) return false;
+  // The focused terminal and the window both see a key; act on it only once.
+  if (navHandled.has(e)) return true;
+  const done = handleNavKeyOnce(e);
+  if (done) navHandled.add(e);
+  return done;
+}
+const navHandled = new WeakSet();
+function handleNavKeyOnce(e) {
   if (e.shiftKey && e.code === 'KeyN') { openNewDialog(); return true; }
   if (!e.shiftKey && e.code === 'KeyQ') { deck.quit(); return true; }
   if (e.shiftKey && e.code === 'KeyK') { openSwitcher(); return true; }
+  if (e.shiftKey && e.code === 'KeyB') { toggleMode(); return true; }
   if (e.shiftKey && e.code === 'KeyF') { filterEl.focus(); filterEl.select(); return true; }
   if (e.shiftKey && e.code === 'KeyG' && activeKey) { openChanges(activeKey); return true; }
   if (e.shiftKey && e.code === 'KeyE' && activeKey) { deck.openEditor(activeKey); return true; }
@@ -1217,6 +1228,7 @@ async function load() {
   if (activeKey && !keys.has(activeKey)) activeKey = shown[0] ?? null;
   renderList();
   layoutPanes();
+  if (typeof renderBoard === 'function') renderBoard();
 }
 
 load();

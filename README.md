@@ -24,6 +24,21 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 - **Tray + hotkey**: Ctrl+Alt+D shows/hides the Deck from anywhere. Closing the window keeps it (and your sessions) running in the tray; **Ctrl+Q** or *Quit* in the ⚙ / tray menu really exits. ⚙ also has *Start at login* and turns notifications off
 - Sessions start only when you open them (or **Start all**); quitting ends them — Claude keeps the conversations
 
+## Board view
+
+Switch with **Workspace | Board** at the top of the sidebar, or **Ctrl+Shift+B**.
+
+- Every running session is a card showing its state, context use and the last thing Claude said. Cards that need you have an orange outline.
+- Drag cards to arrange them, drag the empty space to pan, scroll to pan, Ctrl+scroll to zoom, **Fit** to see everything. The layout is remembered.
+- Drag any session from the sidebar onto the board to add it, even one that isn't running. Right-click → Remove from board takes it off; the session keeps running.
+- Double-click a card to open it (Ctrl+double-click: beside).
+- **Connect two sessions:** drag the ○ on a card's right edge onto another card. The arrow A → B means B can take A's context.
+- **Send context** on the arrow:
+  - *Send* writes A's conversation (your messages and Claude's replies; tool calls and their output are left out; the most recent ~60k characters) to a file and puts `@that-file` into B's prompt.
+  - *Summarise first, then send* has Claude write a short handover note from a copy of A (`claude -p --resume A --fork-session --no-session-persistence`, no tools; A is not changed). Takes a few seconds and some tokens.
+  - Nothing is sent to B until you read it, add your ask and press Enter. If B isn't running it's started first.
+- Handover files are kept in `handoffs/` next to `sessions.conf` and removed after 30 days.
+
 ## Install
 
 Download from the [Releases](../../releases) page.
@@ -60,6 +75,7 @@ In `sessions.conf` a 4th field names the account folder, e.g. `Fix login | ~/app
 | Ctrl+Shift+1…9 / Ctrl+click | open beside the current one |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous session |
 | Ctrl+Shift+K | find a session |
+| Ctrl+Shift+B | switch between workspace and board |
 | Ctrl+Shift+F | filter the sidebar |
 | Ctrl+Shift+G | changes made by the focused session |
 | Ctrl+Shift+E | open the focused session's folder in your editor |

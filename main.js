@@ -719,6 +719,126 @@ ipcMain.handle('changes:diff', async (_e, { file }) => {
 });
 
 // ---- saved prompts (~/.config/claude-workspace/prompts.json) ------------------
+// ---- board: card previews + handing context from one session to another --------------
+
+// The conversation as plain text turns: what you typed and what Claude wrote back.
+// Tool calls, tool output, slash commands and sub-agent chatter are left out.
+function conversationTurns(file) {
+  let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  const turns = [];
+  for (const line of text.split('\n')) {
+    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    if (o.isMeta || o.isSidechain || !o.message) continue;
+    const who = o.type === 'assistant' ? 'claude' : o.type === 'user' ? 'you' : '';
+    if (!who) continue;
+    let c = o.message.content;
+    if (Array.isArray(c)) c = c.filter((x) => x && x.type === 'text' && typeof x.text === 'string').map((x) => x.text).join('\n');
+    if (typeof c !== 'string') continue;
+    c = c.trim();
+    if (!c || (who === 'you' && c.startsWith('<'))) continue; // slash commands, command output, reminders
+    const last = turns[turns.length - 1];
+    if (last && last.who === who) last.text += `\n\n${c}`; else turns.push({ who, text: c });
+  }
+  return turns;
+}
+
+// Last thing said in each session, for the cards on the board (cached by file mtime).
+const previewCache = new Map(); // file -> { mtimeMs, value }
+ipcMain.handle('session:preview', (_e, { keys }) => {
+  const out = {};
+  for (const key of keys) {
+    const s = sessions.find((x) => x.key === key);
+    if (!s || s.sid === 'latest') continue;
+    const file = sessionFile(s.dir, s.sid, s.account);
+    let st; try { st = fs.statSync(file); } catch { continue; }
+    const c = previewCache.get(file);
+    if (c && c.mtimeMs === st.mtimeMs) { out[key] = c.value; continue; }
+    const turns = conversationTurns(file);
+    const lastClaude = [...turns].reverse().find((t) => t.who === 'claude');
+    const lastYou = [...turns].reverse().find((t) => t.who === 'you');
+    const clip = (t) => (t ? t.text.replace(/\s+/g, ' ').slice(0, 280) : '');
+    const value = { claude: clip(lastClaude), you: clip(lastYou), at: st.mtimeMs, turns: turns.length };
+    previewCache.set(file, { mtimeMs: st.mtimeMs, value });
+    out[key] = value;
+  }
+  return out;
+});
+
+const HANDOFFS = path.join(path.dirname(CONF), 'handoffs');
+const HANDOFF_MAX_CHARS = 60000; // ~15k tokens: enough for the recent work without flooding the other session
+const SUMMARY_PROMPT = 'Write a handover note about this conversation for another Claude Code session that will do related work. '
+  + 'Cover: the goal; what was decided and why; what was done (files, commands); the current state; open questions and next steps; '
+  + 'key facts the other session needs (names, paths, URLs, commands). Be specific and concise, at most about 500 words, in Markdown. '
+  + 'Reply with the note only.';
+
+function snapshotText(s, turns) {
+  let body = '';
+  const parts = turns.map((t) => `### ${t.who === 'you' ? 'User' : 'Claude'}\n\n${t.text}\n`);
+  let kept = 0; let size = 0;
+  for (let i = parts.length - 1; i >= 0 && size + parts[i].length <= HANDOFF_MAX_CHARS; i--) { size += parts[i].length; kept++; }
+  kept = Math.max(kept, Math.min(1, parts.length));
+  const dropped = parts.length - kept;
+  if (dropped > 0) {
+    // Keep the opening request too: it usually says what the whole session is about.
+    body += `${parts[0]}\n_(${dropped - 1 > 0 ? `${dropped - 1} earlier turns left out` : 'earlier turns left out'})_\n\n`;
+  }
+  body += parts.slice(parts.length - kept).join('\n');
+  return { body, truncated: dropped > 0 };
+}
+
+function runSummary(s) {
+  return new Promise((resolve) => {
+    // The prompt must come before --tools: a value after `--tools ""` is read as more tool names.
+    const args = ['-p', SUMMARY_PROMPT, '--resume', s.sid, '--fork-session', '--no-session-persistence', '--tools', ''];
+    const env = accountEnv({ ...process.env }, s.account || DEFAULT_ACCOUNT);
+    const useShell = IS_WIN && /\.(cmd|bat)$/i.test(CLAUDE);
+    execFile(CLAUDE, useShell ? args.map((a) => shq(a)) : args, { cwd: s.dir, env, timeout: 240000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: useShell },
+      (err, stdout, stderr) => {
+        const text = String(stdout || '').trim();
+        if (err && !text) resolve({ error: (String(stderr || '').trim().split('\n').pop() || err.message).slice(0, 300) });
+        else resolve({ text });
+      });
+  });
+}
+
+ipcMain.handle('context:handoff', async (_e, { from, mode }) => {
+  const s = sessions.find((x) => x.key === from);
+  if (!s) return { error: 'Session not found.' };
+  if (s.sid === 'latest') return { error: 'This entry follows "the latest session" in its folder; pin the actual session to hand it over.' };
+  const file = sessionFile(s.dir, s.sid, s.account);
+  if (!fs.existsSync(file)) return { error: 'This session has no saved conversation yet.' };
+  const turns = conversationTurns(file);
+  if (!turns.length) return { error: 'This session has no conversation to hand over yet.' };
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 13);
+  const head = `# Handover from another Claude session\n\n- Session: ${s.title}\n- Folder: ${s.dir}\n- Session id: ${s.sid}\n- Written: ${new Date().toLocaleString()}\n`;
+  let content; let truncated = false;
+  if (mode === 'summary') {
+    log('handoff summary start', s.sid);
+    const r = await runSummary(s);
+    if (r.error || !r.text) { log('handoff summary failed', r.error); return { error: `Claude could not write the summary: ${r.error || 'empty reply'}` }; }
+    content = `${head}- Kind: summary written by Claude\n\n---\n\n${r.text}\n`;
+  } else {
+    const snap = snapshotText(s, turns);
+    truncated = snap.truncated;
+    content = `${head}- Kind: the conversation's messages (tool calls and their output left out)${truncated ? ', most recent part' : ''}\n\n---\n\n${snap.body}`;
+  }
+  try {
+    fs.mkdirSync(HANDOFFS, { recursive: true });
+    // Old handovers are only useful for a while; clear ones over 30 days old.
+    for (const f of fs.readdirSync(HANDOFFS)) {
+      const fp = path.join(HANDOFFS, f);
+      try { if (f.endsWith('.md') && Date.now() - fs.statSync(fp).mtimeMs > 30 * 86400e3) fs.unlinkSync(fp); } catch { /* ignore */ }
+    }
+    const slug = s.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'session';
+    const out = path.join(HANDOFFS, `${slug}-${stamp}${mode === 'summary' ? '-summary' : ''}.md`);
+    fs.writeFileSync(out, content);
+    return { file: out, chars: content.length, truncated, title: s.title, folder: s.folder };
+  } catch (e) {
+    return { error: `Could not write the handover file: ${e.message}` };
+  }
+});
+
 const PROMPTS = path.join(path.dirname(CONF), 'prompts.json');
 const DEFAULT_PROMPTS = [
   { name: 'Pull & summarise', text: 'Pull the latest changes from main and summarise what changed since you last looked.' },

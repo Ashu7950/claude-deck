@@ -1,6 +1,6 @@
 {
   "name": "claude-deck",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "description": "Side-panel app for your daily Claude Code sessions: resume, split view, status at a glance",
   "main": "main.js",
   "private": true,
@@ -36,6 +36,7 @@
       "main.js",
       "preload.js",
       "renderer.js",
+      "board.js",
       "index.html",
       "style.css",
       "icon.svg",

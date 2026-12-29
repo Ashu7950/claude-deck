@@ -45,9 +45,12 @@ test('a quoted command with spaces really runs through a shell', () => {
   const d = path.join(dir, 'Microsoft VS Code'); fs.mkdirSync(d);
   const win = process.platform === 'win32';
   const prog = path.join(d, win ? 'code.cmd' : 'code');
-  fs.writeFileSync(prog, win ? '@echo [%~1]\r\n' : '#!/bin/sh\necho "[$1]"\n', { mode: 0o755 });
-  const c = win ? commandFor(prog, ['a b & c'], true) : { cmd: `"${prog}"`, args: ['"a b & c"'] };
-  assert.equal(spawnSync(c.cmd, c.args, { shell: true }).stdout.toString().trim(), '[a b & c]');
+  // Hands its arguments on to a real program, like VS Code's own code.cmd.
+  const show = path.join(d, 'show.js'); fs.writeFileSync(show, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  fs.writeFileSync(prog, win ? `@echo off\r\n"${process.execPath}" "${show}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${show}" "$@"\n`, { mode: 0o755 });
+  const files = ['a b & c', 'x&echo hacked', 'plain'];
+  const c = win ? commandFor(prog, files, true) : { cmd: `"${prog}"`, args: files.map((f) => `"${f}"`) };
+  assert.deepEqual(JSON.parse(spawnSync(c.cmd, c.args, { shell: true }).stdout.toString()), files);
 });
 
 test('only web links are opened', () => {

@@ -128,3 +128,7 @@ When the app starts, and once a day after that, it asks GitHub for the latest re
 ## Tests
 
 `npm test` checks the session-file reading, the operating-system parts, and the real app window with a stand-in for Claude. It uses its own temporary home folder, so your sessions and settings aren't touched. The app test needs Linux with a display.
+
+---
+
+Claude Deck is an independent project. It is not affiliated with, endorsed by or supported by Anthropic. Claude is a trademark of Anthropic.

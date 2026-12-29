@@ -29,7 +29,9 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 Switch with **Workspace | Board** at the top of the sidebar, or **Ctrl+Shift+B**.
 
 - Every running session is a card with a **live view of its terminal** (⤢ makes it bigger), its state and context use. Cards that need you have an orange outline.
-- **Reply from the card:** type in its box and press Enter; it goes to that session without opening it.
+- **Reply from the card:** type in its box and press Enter; it goes to that session without opening it. Starting with `/` types live into Claude, so its command suggestions show in the card (↑ ↓ Tab Enter pick, Esc backs out). Esc or Enter in an empty box go straight to Claude.
+- The card's view scrolls (mouse wheel over it) and follows new output unless you've scrolled up.
+- Full screens like `/config` show in the card with **Esc ↑ ↓ Space Enter** buttons, so you can use them and get out without opening the session.
 - **Answer Claude's questions from the card:** when Claude asks for permission or to choose ("Do you want to create notes.txt?"), the card shows the question with a button per choice.
 - **Buttons on every card:** Open, Start/Stop (without leaving the board), Changes, Connect, and ⋯ for the rest.
 - **Toolbar:** *+ New session*; *N need you →* jumps to the next session waiting for you; how many are working.

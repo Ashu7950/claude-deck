@@ -449,3 +449,13 @@ path.clash { fill: none; stroke: #d97757; stroke-width: 2; stroke-dasharray: 3 5
 
 .ask-opt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .card.asking .dot { background: var(--accent); border-color: var(--accent); animation: none; }
+
+/* scrollable card view; key buttons for Claude's full screens */
+.card-screen { display: block; overflow-y: auto; overscroll-behavior: contain; }
+.card.panel .card-screen { height: 220px; }
+.card.big.panel .card-screen { height: 420px; }
+.card-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px -4px 0; padding: 6px 7px; border-radius: 6px; background: #22303f; border: 1px solid #3b4a5c; }
+.card-keys[hidden] { display: none; }
+.keys-hint { flex: 1 1 100%; color: #cfe3f7; font-size: 11.5px; margin-bottom: 2px; }
+.card-keys button { height: 24px; min-width: 32px; padding: 0 8px; border-radius: 5px; border: 1px solid #4a5d72; background: #2a3a4c; color: #e3eef9; font-size: 11.5px; }
+.card-keys button:hover { background: #34495f; border-color: var(--busy); }

@@ -7,6 +7,6 @@ mv.isMacOsCatalina = () => true;
 const { build, Platform } = require(ST + '/node_modules/electron-builder');
 build({ projectDir: ST, targets: Platform.WINDOWS.createTarget(), publish: 'never',
   // CI detects the GitHub repo from git and writes resources/app-update.yml; same here (nothing is uploaded).
-  config: { publish: { provider: 'github', owner: 'Ashu7950', repo: 'claude-deck' } } })
+  config: { publish: { provider: 'github', owner: 'Ashu7950', repo: 'session-lookout' } } })
   .then((files) => { console.log('BUILT\n' + files.join('\n')); })
   .catch((e) => { console.error('FAILED', e); process.exit(1); });

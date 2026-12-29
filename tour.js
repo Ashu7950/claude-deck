@@ -4,7 +4,7 @@
 // the app stays usable underneath.
 
 const TOUR = [
-  { title: 'Welcome to Claude Deck',
+  { title: 'Welcome to SessionLookout',
     text: 'All your Claude sessions in one window: no more opening terminals and typing resume. A quick tour of what\'s here; it takes a minute.' },
   { target: '#list', title: 'Your sessions',
     text: 'Sessions you\'ve used recently show up here by themselves, grouped by project. Click one to open it; it resumes where you left off.<br><br>'

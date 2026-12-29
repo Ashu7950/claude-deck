@@ -22,8 +22,8 @@ async function run(t, root, home) {
   const conf = path.join(home, 'conf', 'sessions.conf'); fs.mkdirSync(path.dirname(conf));
   fs.writeFileSync(conf, `One | ${work} | ${ids[0]}\nTwo | ${work} | ${ids[1]}\n`);
   const out = path.join(home, 'out.json');
-  const env = { ...process.env, HOME: home, CLAUDE_WORKSPACE_CONF: conf, CLAUDE_DECK_USER_DATA: path.join(home, 'ud'),
-    CLAUDE_DECK_CLAUDE: path.join(__dirname, 'fixtures', 'claude'), DECK_TEST_OUT: out };
+  const env = { ...process.env, HOME: home, SESSION_LOOKOUT_CONF: conf, SESSION_LOOKOUT_USER_DATA: path.join(home, 'ud'),
+    SESSION_LOOKOUT_CLAUDE: path.join(__dirname, 'fixtures', 'claude'), DECK_TEST_OUT: out };
   delete env.CLAUDE_CONFIG_DIR; delete env.ELECTRON_RUN_AS_NODE;
   const r = spawnSync(require('electron'), [...(process.env.CI ? ['--no-sandbox'] : []), '--require', path.join(__dirname, 'fixtures', 'drive.js'), root], { env, timeout: 50000, encoding: 'utf8' });
   assert.ok(fs.existsSync(out), `the app did not finish:\n${r.stderr}`);
@@ -40,7 +40,7 @@ async function run(t, root, home) {
   await t.test('a failed save tells you and keeps the list', () => assert.deepEqual(seen.failedSave, { told: true, kept: true }));
   await t.test('a new version is mentioned once, quietly', () => {
     assert.deepEqual(seen.update, ['Version 99.0.0 is available', '', 'Version 99.0.1 is available', '']);
-    assert.deepEqual(seen.updateLink, ['https://github.com/Ashu7950/claude-deck/releases/latest']);
+    assert.deepEqual(seen.updateLink, ['https://github.com/Ashu7950/session-lookout/releases/latest']);
   });
   await t.test('handovers are private and keep pasted text', () => assert.deepEqual(seen.handover, { file: '600', folder: '700', text: true }));
 }

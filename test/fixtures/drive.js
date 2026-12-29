@@ -1,5 +1,5 @@
 'use strict';
-// Runs inside Claude Deck (electron --require): drives the real window and prints what it saw.
+// Runs inside SessionLookout (electron --require): drives the real window and prints what it saw.
 const { app, BrowserWindow, net, shell } = require('electron');
 let release = async () => ({ ok: true, json: async () => ({ tag_name: 'v99.0.0' }) }); // GitHub's answer
 net.fetch = () => release();
@@ -36,7 +36,7 @@ app.whenReady().then(async () => {
 
   // A failed save is reported and changes nothing.
   await ev(`window.__alert = ''; window.alert = (t) => { window.__alert = t; }; 0`);
-  const fs = require('fs'); const conf = process.env.CLAUDE_WORKSPACE_CONF; const before = fs.readFileSync(conf, 'utf8');
+  const fs = require('fs'); const conf = process.env.SESSION_LOOKOUT_CONF; const before = fs.readFileSync(conf, 'utf8');
   const rename = fs.renameSync; fs.renameSync = () => { throw new Error('no space left'); };
   await ev(`saveList([])`); fs.renameSync = rename;
   seen.failedSave = { told: /could not be saved/.test(await ev('window.__alert')), kept: fs.readFileSync(conf, 'utf8') === before };

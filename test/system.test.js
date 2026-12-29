@@ -59,7 +59,7 @@ test('only web links are opened', () => {
 });
 
 test('a second copy is refused and wakes the first; the claim ends with the process', { skip: process.platform !== 'linux' }, async () => {
-  const name = `claude-deck-test-${process.pid}`;
+  const name = `session-lookout-test-${process.pid}`;
   const code = `require(${JSON.stringify(path.join(__dirname, '..', 'system.js'))}).claimInstance('${name}', () => console.log('show')).then((ok) => { console.log(ok ? 'first' : 'refused'); setInterval(() => {}, 1000); })`;
   const p = spawn(process.execPath, ['-e', code]);
   let out = ''; const heard = async (w) => { while (!out.includes(w)) await new Promise((r) => { p.stdout.once('data', (d) => { out += d; r(); }); }); };

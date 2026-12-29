@@ -68,9 +68,9 @@ jobs:
           printf '#!/bin/sh\necho "fake claude: $*"\nsleep 30\n' > "/tmp/deck test/fake claude"
           chmod +x "/tmp/deck test/fake claude"
           echo "Test | /tmp/deck test/proj | 00000000-0000-4000-8000-000000000000" > /tmp/deck-test.conf
-          CLAUDE_DECK_SELFTEST=1 CLAUDE_DECK_SELFTEST_OUT=/tmp/selftest.txt \
-          CLAUDE_WORKSPACE_CONF=/tmp/deck-test.conf CLAUDE_DECK_CLAUDE="/tmp/deck test/fake claude" \
-            xvfb-run -a linux-unpacked/claude-deck --no-sandbox || true
+          SESSION_LOOKOUT_SELFTEST=1 SESSION_LOOKOUT_SELFTEST_OUT=/tmp/selftest.txt \
+          SESSION_LOOKOUT_CONF=/tmp/deck-test.conf SESSION_LOOKOUT_CLAUDE="/tmp/deck test/fake claude" \
+            xvfb-run -a linux-unpacked/session-lookout --no-sandbox || true
           cat /tmp/selftest.txt
           grep -q "fake claude: --session-id 00000000-0000-4000-8000-000000000000" /tmp/selftest.txt
       - name: Tests
@@ -88,7 +88,7 @@ jobs:
       - run: npm ci
 
       - name: Tests (running programs from paths with spaces, safe saves)
-        run: node --test test/system.test.js
+        run: node --test test/system.test.js test/migrate.test.js
 
       - name: Build installer + portable exe
         run: npx electron-builder --win --publish never
@@ -103,23 +103,23 @@ jobs:
           $conf = Join-Path $env:RUNNER_TEMP 'deck-test.conf'
           Set-Content -Path $conf -Value "Test | $(Join-Path $dir 'proj') | 00000000-0000-4000-8000-000000000000"
           $out = Join-Path $env:RUNNER_TEMP 'selftest.txt'
-          $env:CLAUDE_DECK_SELFTEST = '1'
-          $env:CLAUDE_DECK_SELFTEST_OUT = $out
-          $env:CLAUDE_WORKSPACE_CONF = $conf
-          $env:CLAUDE_DECK_CLAUDE = $fake
-          $p = Start-Process -FilePath 'dist\win-unpacked\claude-deck.exe' -PassThru -Wait
+          $env:SESSION_LOOKOUT_SELFTEST = '1'
+          $env:SESSION_LOOKOUT_SELFTEST_OUT = $out
+          $env:SESSION_LOOKOUT_CONF = $conf
+          $env:SESSION_LOOKOUT_CLAUDE = $fake
+          $p = Start-Process -FilePath 'dist\win-unpacked\session-lookout.exe' -PassThru -Wait
           Get-Content $out
-          # cmd's %* keeps the quotes Claude Deck puts around arguments; real claude strips them.
+          # cmd's %* keeps the quotes SessionLookout puts around arguments; real claude strips them.
           if (-not (Select-String -Path $out -Pattern 'fake claude: --session-id "00000000-0000-4000-8000' -SimpleMatch -Quiet)) { throw 'self-test failed' }
 
       - name: Open the real window (unpacked app, then the portable exe)
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'window.txt'
-          $env:CLAUDE_DECK_SMOKE_WINDOW = '1'
-          $env:CLAUDE_DECK_SELFTEST_OUT = $out
-          Remove-Item Env:CLAUDE_DECK_SELFTEST -ErrorAction SilentlyContinue
-          foreach ($exe in @('dist\win-unpacked\claude-deck.exe', (Get-ChildItem dist\*Portable*.exe).FullName)) {
+          $env:SESSION_LOOKOUT_SMOKE_WINDOW = '1'
+          $env:SESSION_LOOKOUT_SELFTEST_OUT = $out
+          Remove-Item Env:SESSION_LOOKOUT_SELFTEST -ErrorAction SilentlyContinue
+          foreach ($exe in @('dist\win-unpacked\session-lookout.exe', (Get-ChildItem dist\*Portable*.exe).FullName)) {
             Remove-Item $out -ErrorAction SilentlyContinue
             $p = Start-Process -FilePath $exe -PassThru
             if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "${exe} did not finish within 3 minutes" }
@@ -134,7 +134,7 @@ jobs:
       - name: Show app log
         if: always()
         shell: pwsh
-        run: Get-Content (Join-Path $env:APPDATA 'Claude Deck\claude-deck.log') -ErrorAction SilentlyContinue
+        run: Get-Content (Join-Path $env:APPDATA 'SessionLookout\session-lookout.log') -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v4
         with:
@@ -160,4 +160,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           rm -f out/linux-unpacked.tgz
-          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Claude Deck $GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "SessionLookout $GITHUB_REF_NAME" --generate-notes

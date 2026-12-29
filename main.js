@@ -1,5 +1,5 @@
-// Claude Deck — main process.
-// Reads ~/.config/claude-workspace/sessions.conf, runs each Claude session in a
+// SessionLookout — main process.
+// Reads sessions.conf in its data folder, runs each Claude session in a
 // pseudo-terminal on demand, and relays its I/O to the window.
 const { app, BrowserWindow, ipcMain, shell, dialog, Notification, Tray, Menu, nativeImage, globalShortcut, net } = require('electron');
 const { execFile } = require('child_process');
@@ -9,25 +9,34 @@ const os = require('os');
 const crypto = require('crypto');
 const { readMeta, conversationTurns, readPreview, editedFiles } = require('./transcript');
 const { writeSafe, commandFor, webUrl, newerVersion, claimInstance } = require('./system');
+const { migrate } = require('./migrate');
+
+// Before anything asks for the data folder, which is named after the app:
+// ~/.config/SessionLookout, %APPDATA%\\SessionLookout.
+app.setName('SessionLookout');
+// The app was called Claude Deck up to 0.3.7; its variables still work.
+for (const [k, v] of Object.entries(process.env)) {
+  const now = k === 'CLAUDE_WORKSPACE_CONF' ? 'SESSION_LOOKOUT_CONF' : k.startsWith('CLAUDE_DECK_') ? k.replace('CLAUDE_DECK_', 'SESSION_LOOKOUT_') : '';
+  if (now && process.env[now] === undefined) process.env[now] = v;
+}
 
 // Tests point this at a scratch folder so they never touch your real settings.
-if (process.env.CLAUDE_DECK_USER_DATA) app.setPath('userData', process.env.CLAUDE_DECK_USER_DATA);
+if (process.env.SESSION_LOOKOUT_USER_DATA) app.setPath('userData', process.env.SESSION_LOOKOUT_USER_DATA);
 
 // ---- log + crash reporting ---------------------------------------------------
 // A GUI app on Windows has no console, so startup problems would be silent.
-// Everything goes to <userData>/claude-deck.log
-// (Windows: %APPDATA%\\Claude Deck\\claude-deck.log, Linux: ~/.config/Claude Deck/claude-deck.log).
+// Everything goes to <userData>/session-lookout.log.
 let LOG_FILE = '';
 function log(...parts) {
   try {
-    if (!LOG_FILE) LOG_FILE = path.join(app.getPath('userData'), 'claude-deck.log');
+    if (!LOG_FILE) LOG_FILE = path.join(app.getPath('userData'), 'session-lookout.log');
     fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
     fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${parts.join(' ')}\n`);
   } catch { /* logging must never crash the app */ }
 }
 process.on('uncaughtException', (e) => {
   log('uncaught exception:', e && e.stack ? e.stack : String(e));
-  try { dialog.showErrorBox('Claude Deck hit an error', `${e && e.message ? e.message : e}\n\nDetails are in:\n${LOG_FILE}`); } catch { /* no UI yet */ }
+  try { dialog.showErrorBox('SessionLookout hit an error', `${e && e.message ? e.message : e}\n\nDetails are in:\n${LOG_FILE}`); } catch { /* no UI yet */ }
   app.exit(1);
 });
 process.on('unhandledRejection', (e) => log('unhandled rejection:', e && e.stack ? e.stack : String(e)));
@@ -41,8 +50,7 @@ try { pty = require('node-pty'); } catch (e) { ptyError = e; }
 
 const HOME = os.homedir();
 const IS_WIN = process.platform === 'win32';
-const CONF = process.env.CLAUDE_WORKSPACE_CONF
-  || path.join(HOME, '.config', 'claude-workspace', 'sessions.conf');
+const CONF = process.env.SESSION_LOOKOUT_CONF || path.join(app.getPath('userData'), 'sessions.conf');
 
 // "~" or "~/x" or "~\\x" -> absolute path, and back
 const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, HOME);
@@ -66,8 +74,8 @@ function findAccounts() {
       if (['projects', '.claude.json', '.credentials.json', 'settings.json'].some((f) => fs.existsSync(path.join(full, f)))) found.push(full);
     }
   } catch { /* unreadable home */ }
-  // Accounts kept somewhere else: CLAUDE_DECK_ACCOUNTS=/path/one:/path/two (; on Windows)
-  for (const p of (process.env.CLAUDE_DECK_ACCOUNTS || '').split(path.delimiter)) if (p.trim()) found.push(path.resolve(expandHome(p.trim())));
+  // Accounts kept somewhere else: SESSION_LOOKOUT_ACCOUNTS=/path/one:/path/two (; on Windows)
+  for (const p of (process.env.SESSION_LOOKOUT_ACCOUNTS || '').split(path.delimiter)) if (p.trim()) found.push(path.resolve(expandHome(p.trim())));
   accounts = [...new Set(found.map((p) => path.resolve(p)))].filter((p, i) => i === 0 || isDir(p));
   DEFAULT_ACCOUNT = accounts[0];
   return accounts;
@@ -99,7 +107,7 @@ function accountEnv(env, a) {
 const projectStore = (dir, account = DEFAULT_ACCOUNT) => path.join(account, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
 
 function findClaude() {
-  if (process.env.CLAUDE_DECK_CLAUDE) return process.env.CLAUDE_DECK_CLAUDE; // for testing
+  if (process.env.SESSION_LOOKOUT_CLAUDE) return process.env.SESSION_LOOKOUT_CLAUDE; // for testing
   const candidates = IS_WIN
     ? [path.join(HOME, '.local', 'bin', 'claude.exe'),
        path.join(process.env.APPDATA || '', 'npm', 'claude.cmd')]
@@ -144,7 +152,7 @@ function readSessions() {
 
 // ---- discovery: recent sessions not in the list ---------------------------
 // Claude writes one <id>.jsonl per session under ~/.claude/projects/<folder>/.
-const RECENT_DAYS = Number(process.env.CLAUDE_DECK_RECENT_DAYS || 7);
+const RECENT_DAYS = Number(process.env.SESSION_LOOKOUT_RECENT_DAYS || 7);
 const RECENT_MAX = 80; // the sidebar shows a few per project, the rest behind '+N more'
 
 async function discoverSessions(pinned) {
@@ -213,7 +221,7 @@ function startSession(key, cols, rows) {
   // shell after Claude exits so the tab is still useful.
   const claudeCmd = `${shq(CLAUDE)} ${resume}`;
   // Run Claude as the account that owns this session.
-  const env = accountEnv({ ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'claude-deck' }, s.account || DEFAULT_ACCOUNT);
+  const env = accountEnv({ ...process.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'session-lookout' }, s.account || DEFAULT_ACCOUNT);
   let file; let args;
   if (IS_WIN) {
     // cmd /k keeps a prompt open in the folder after Claude exits. Passed as one
@@ -253,7 +261,7 @@ function startSession(key, cols, rows) {
 // another terminal and continued there, this copy is out of date and typing here
 // would mix the two. We watch its file: new messages written while our own Claude
 // has been quiet must come from somewhere else.
-const EXTERNAL_QUIET_MS = Number(process.env.CLAUDE_DECK_EXTERNAL_QUIET_MS || 12000);
+const EXTERNAL_QUIET_MS = Number(process.env.SESSION_LOOKOUT_EXTERNAL_QUIET_MS || 12000);
 const watched = new Map(); // key -> { file, size, lastOut, flagged }
 function fileSize(f) { try { return fs.statSync(f).size; } catch { return 0; } }
 function watchConversation(key, s) {
@@ -400,7 +408,7 @@ ipcMain.handle('list:save', (_e, { entries }) => {
 
 // ---- settings (userData/settings.json) ---------------------------------------
 // Tests run extra copies next to your real one: no single-instance lock, tray or hotkey then.
-const TEST_MODE = !!(process.env.CLAUDE_WORKSPACE_CONF || process.env.CLAUDE_DECK_SELFTEST || process.env.CLAUDE_DECK_SMOKE_WINDOW);
+const TEST_MODE = !!(process.env.SESSION_LOOKOUT_CONF || process.env.SESSION_LOOKOUT_SELFTEST || process.env.SESSION_LOOKOUT_SMOKE_WINDOW);
 const DEFAULT_SETTINGS = { notifications: true, closeToTray: true, hotkey: 'CommandOrControl+Alt+D', startAtLogin: false, updateCheck: true };
 let settings = { ...DEFAULT_SETTINGS };
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -437,16 +445,16 @@ function trayIcon() {
 function buildTrayMenu() {
   if (!tray) return;
   const hk = settings.hotkey.replace('CommandOrControl', IS_WIN ? 'Ctrl' : 'Ctrl');
-  tray.setToolTip(attentionCount ? `Claude Deck — ${attentionCount} need${attentionCount === 1 ? 's' : ''} you` : 'Claude Deck');
+  tray.setToolTip(attentionCount ? `SessionLookout — ${attentionCount} need${attentionCount === 1 ? 's' : ''} you` : 'SessionLookout');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: attentionCount ? `Show Claude Deck (${attentionCount} need you)` : 'Show Claude Deck', click: showWindow },
+    { label: attentionCount ? `Show SessionLookout (${attentionCount} need you)` : 'Show SessionLookout', click: showWindow },
     { type: 'separator' },
     { label: 'Notifications', type: 'checkbox', checked: settings.notifications, click: (m) => { settings.notifications = m.checked; saveSettings(); } },
     { label: 'Keep running when the window is closed', type: 'checkbox', checked: settings.closeToTray, click: (m) => { settings.closeToTray = m.checked; saveSettings(); } },
     { label: 'Start at login', type: 'checkbox', checked: settings.startAtLogin, click: (m) => { settings.startAtLogin = m.checked; saveSettings(); applyLoginItem(); } },
     { label: `Show/hide: ${hk}`, enabled: false },
     { type: 'separator' },
-    { label: 'Quit Claude Deck', click: quitApp },
+    { label: 'Quit SessionLookout', click: quitApp },
   ]));
 }
 
@@ -467,18 +475,18 @@ function setupHotkey() {
 }
 
 // Start at login. Electron does this itself on Windows/macOS; on Linux we
-// write an XDG autostart entry. Started that way the Deck stays in the tray.
+// write an XDG autostart entry. Started that way it stays in the tray.
 function applyLoginItem() {
   if (TEST_MODE) return;
   try {
     if (process.platform === 'linux') {
       const dir = path.join(HOME, '.config', 'autostart');
-      const file = path.join(dir, 'claude-deck.desktop');
+      const file = path.join(dir, 'session-lookout.desktop');
       if (settings.startAtLogin) {
         const exe = process.env.APPIMAGE || process.execPath;
         const cmd = process.defaultApp ? `"${exe}" "${app.getAppPath()}" --hidden` : `"${exe}" --hidden`;
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Claude Deck\nExec=${cmd}\nX-GNOME-Autostart-enabled=true\n`);
+        fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=SessionLookout\nExec=${cmd}\nX-GNOME-Autostart-enabled=true\n`);
       } else if (fs.existsSync(file)) fs.unlinkSync(file);
     } else {
       app.setLoginItemSettings({ openAtLogin: settings.startAtLogin, args: ['--hidden'] });
@@ -512,7 +520,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
 // ---- new version? ----------------------------------------------------------------
 // Asks GitHub for the latest release; nothing about you or your sessions is sent. Only
 // tells you: nothing is downloaded or installed. Offline or no release: stays quiet.
-const REPO = 'Ashu7950/claude-deck';
+const REPO = 'Ashu7950/session-lookout';
 ipcMain.handle('update:check', async () => {
   if (!settings.updateCheck) return '';
   try {
@@ -579,10 +587,10 @@ function readUsage(dir, sid, account) {
 }
 // The context window isn't in the file. A model counts as 1M-token if its id
 // says so or any of your sessions on it has gone past 200k; otherwise 200k.
-// CLAUDE_DECK_CONTEXT_LIMIT overrides it.
+// SESSION_LOOKOUT_CONTEXT_LIMIT overrides it.
 const maxSeen = new Map(); // model -> highest usage seen
 function contextLimit(model) {
-  if (process.env.CLAUDE_DECK_CONTEXT_LIMIT) return Number(process.env.CLAUDE_DECK_CONTEXT_LIMIT);
+  if (process.env.SESSION_LOOKOUT_CONTEXT_LIMIT) return Number(process.env.SESSION_LOOKOUT_CONTEXT_LIMIT);
   return /\[?1m\]?$/i.test(model) || (maxSeen.get(model) || 0) > 200000 ? 1000000 : 200000;
 }
 ipcMain.handle('session:usage', (_e, { keys }) => {
@@ -755,7 +763,7 @@ ipcMain.handle('changes:diff', async (_e, { file }) => {
   return { text: (text || '').slice(0, 300000), truncated: (text || '').length > 300000 };
 });
 
-// ---- saved prompts (~/.config/claude-workspace/prompts.json) ------------------
+// ---- saved prompts (prompts.json next to the list) ------------------
 // ---- board: card previews + handing context from one session to another --------------
 
 // Last thing said in each session, for the cards on the board.
@@ -873,7 +881,7 @@ function createWindow() {
     height: 900,
     minWidth: 700,
     minHeight: 400,
-    title: 'Claude Deck',
+    title: 'SessionLookout',
     backgroundColor: '#1e1e1e',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -890,7 +898,7 @@ function createWindow() {
     win.hide();
     if (!hiddenOnceHint && Notification.isSupported()) {
       hiddenOnceHint = true;
-      new Notification({ title: 'Claude Deck is still running', body: `Your sessions keep going. Open it from the tray or with ${settings.hotkey.replace('CommandOrControl', 'Ctrl')}; quit from the tray menu.` }).show();
+      new Notification({ title: 'SessionLookout is still running', body: `Your sessions keep going. Open it from the tray or with ${settings.hotkey.replace('CommandOrControl', 'Ctrl')}; quit from the tray menu.` }).show();
     }
   });
   win.on('focus', () => { if (IS_WIN) win.flashFrame(false); });
@@ -898,8 +906,8 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, d) => log('window process gone:', JSON.stringify(d)));
   win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) log('page error:', message); });
   win.loadFile('index.html');
-  // CI: CLAUDE_DECK_SMOKE_WINDOW=1 opens the real window, checks the page came up, exits.
-  if (process.env.CLAUDE_DECK_SMOKE_WINDOW) {
+  // CI: SESSION_LOOKOUT_SMOKE_WINDOW=1 opens the real window, checks the page came up, exits.
+  if (process.env.SESSION_LOOKOUT_SMOKE_WINDOW) {
     win.webContents.once('did-finish-load', () => setTimeout(async () => {
       let ok = false; let detail = '';
       try {
@@ -908,7 +916,7 @@ function createWindow() {
       } catch (e) { detail = e.message; }
       const report = `window-smoke: ${ok ? 'ok' : 'FAILED'} (${detail}) pty=${pty ? 'loaded' : `missing: ${ptyError && ptyError.message}`}\n`;
       console.log(report);
-      if (process.env.CLAUDE_DECK_SELFTEST_OUT) fs.writeFileSync(process.env.CLAUDE_DECK_SELFTEST_OUT, report);
+      if (process.env.SESSION_LOOKOUT_SELFTEST_OUT) fs.writeFileSync(process.env.SESSION_LOOKOUT_SELFTEST_OUT, report);
       app.exit(ok && pty ? 0 : 1);
     }, 1500));
   }
@@ -917,7 +925,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 }
 
-// Self-test (CLAUDE_DECK_SELFTEST=1): start the first listed session headless,
+// Self-test (SESSION_LOOKOUT_SELFTEST=1): start the first listed session headless,
 // print what its terminal outputs, exit 0 if it produced output. Proves the
 // packaged app can load node-pty and run a session; used by CI.
 function selfTest() {
@@ -932,26 +940,40 @@ function selfTest() {
   setTimeout(() => {
     const report = `selftest: claude=${CLAUDE}\n----\n${out.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')}\n----\n`;
     console.log(report);
-    if (process.env.CLAUDE_DECK_SELFTEST_OUT) fs.writeFileSync(process.env.CLAUDE_DECK_SELFTEST_OUT, report);
+    if (process.env.SESSION_LOOKOUT_SELFTEST_OUT) fs.writeFileSync(process.env.SESSION_LOOKOUT_SELFTEST_OUT, report);
     try { p.kill(); } catch { /* exited */ }
     app.exit(out.trim() ? 0 : 1);
-  }, Number(process.env.CLAUDE_DECK_SELFTEST_MS || 4000));
+  }, Number(process.env.SESSION_LOOKOUT_SELFTEST_MS || 4000));
 }
 
-app.setName('Claude Deck');
 log(`start v${app.getVersion()} electron ${process.versions.electron} ${process.platform} ${os.release()} ${process.arch}`
   + ` | claude=${CLAUDE} | accounts=${accounts.join(',')} | list=${CONF} | terminal module ${pty ? 'loaded' : `FAILED: ${ptyError && ptyError.stack}`}`);
 app.on('child-process-gone', (_e, d) => log('child process gone:', JSON.stringify(d)));
-// One Claude Deck at a time: launching it again brings the running one forward.
+// First start after the rename: bring everything over from Claude Deck. False: can't start yet.
+function copyOldData() {
+  try {
+    const r = migrate({ oldData: path.join(app.getPath('appData'), 'Claude Deck'), oldConf: path.join(HOME, '.config', 'claude-workspace'), data: app.getPath('userData') });
+    if (r === 'copied') log('sessions and settings copied from Claude Deck');
+    if (r !== 'running') return true;
+    log('waiting for Claude Deck to be closed');
+    dialog.showMessageBoxSync({ type: 'info', title: 'SessionLookout', message: 'Please quit Claude Deck first', detail: 'SessionLookout is the new name of Claude Deck. To bring your sessions and settings over safely, quit Claude Deck (Ctrl+Q), then open SessionLookout again.' });
+  } catch (e) {
+    log('copying from Claude Deck failed:', e.stack);
+    dialog.showErrorBox('Your sessions could not be copied from Claude Deck', `${e.message}\n\nNothing was lost: Claude Deck's files are unchanged. Fix the problem and open SessionLookout again.`);
+  }
+  return false;
+}
+// One SessionLookout at a time: launching it again brings the running one forward.
 if (!TEST_MODE && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', showWindow);
   app.whenReady().then(async () => {
-    if (process.env.CLAUDE_DECK_SELFTEST) { selfTest(); return; }
+    if (process.env.SESSION_LOOKOUT_SELFTEST) { selfTest(); return; }
     if (!TEST_MODE) {
       const id = crypto.createHash('sha256').update(app.getPath('userData')).digest('hex').slice(0, 16);
-      if (!(await claimInstance(`claude-deck-${id}`, showWindow))) { app.quit(); return; }
+      if (!(await claimInstance(`session-lookout-${id}`, showWindow))) { app.quit(); return; }
+      if (!copyOldData()) { app.quit(); return; }
     }
     loadSettings();
     createWindow();

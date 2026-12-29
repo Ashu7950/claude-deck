@@ -1,6 +1,6 @@
 'use strict';
 // Small pieces that touch the operating system: safe file writes, commands on Windows,
-// and making sure only one Claude Deck runs.
+// and making sure only one copy runs.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');

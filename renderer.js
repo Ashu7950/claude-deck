@@ -1,4 +1,4 @@
-// Claude Deck — window: sidebar of sessions + one xterm.js terminal per session.
+// SessionLookout — window: sidebar of sessions + one xterm.js terminal per session.
 /* global Terminal, FitAddon, deck */
 
 const listEl = document.getElementById('list');
@@ -158,7 +158,7 @@ function layoutPanes(refit = true) {
   }
   emptyEl.hidden = shown.length > 0;
   const cur = sessions.find((s) => s.key === activeKey);
-  document.title = cur ? `${cur.title} — Claude Deck` : 'Claude Deck';
+  document.title = cur ? `${cur.title} — SessionLookout` : 'SessionLookout';
   if (refit) requestAnimationFrame(() => { for (const k of shown) views.get(k)?.fit.fit(); });
   saveWorkspace();
 }
@@ -1058,10 +1058,10 @@ document.getElementById('settings').addEventListener('click', async (e) => {
     { label: 'Tell me about new versions', check: st.updateCheck, title: 'Asks GitHub once a day and when the app starts. Nothing is installed by itself.', run: async () => { await toggle('updateCheck')(); checkUpdate(); } },
     '-',
     { label: 'Saved prompts…', run: openPromptsDialog },
-    { label: 'Show the tour', title: 'A quick walk through what Claude Deck can do', run: () => showTour() },
+    { label: 'Show the tour', title: 'A quick walk through what SessionLookout can do', run: () => showTour() },
     { label: `Show/hide from anywhere`, hint: st.hotkeyLabel, run: () => {} },
     '-',
-    { label: 'Quit Claude Deck', hint: 'Ctrl+Q', run: () => deck.quit() },
+    { label: 'Quit SessionLookout', hint: 'Ctrl+Q', run: () => deck.quit() },
   ]);
 });
 

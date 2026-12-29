@@ -1,4 +1,4 @@
-// Claude Deck — board view: every session as a card on a free-form canvas.
+// SessionLookout — board view: every session as a card on a free-form canvas.
 // Move cards around, connect two with an arrow (A → B), and hand A's context to B:
 // either the conversation's messages, or a short note Claude writes first.
 /* global deck, sessions, views, viewFor, layoutPanes, activeElsewhere, statusOf, seenOnScreen, renderList, select, openMenu, closeMenu, openChanges, openNewDialog, ensureStarted, renderItem, tint, isShown, projectName, ago, shown, activeKey */

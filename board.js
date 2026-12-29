@@ -16,15 +16,16 @@ const BOARD_KEY = 'board';
 const board = (() => {
   try {
     const b = JSON.parse(localStorage.getItem(BOARD_KEY) || 'null');
-    if (b && b.cards) return { cards: b.cards, links: b.links || [], view: b.view || { x: 0, y: 0, z: 1 } };
+    if (b && b.cards) return { cards: b.cards, links: b.links || [], frames: b.frames || [], view: b.view || { x: 0, y: 0, z: 1 } };
   } catch { /* start fresh */ }
-  return { cards: {}, links: [], view: { x: 0, y: 0, z: 1 } };
+  return { cards: {}, links: [], frames: [], view: { x: 0, y: 0, z: 1 } };
 })();
 const saveBoard = () => localStorage.setItem(BOARD_KEY, JSON.stringify(board));
 const dismissed = new Set(); // running sessions you took off the board (until they stop)
 const previews = new Map();  // key -> { claude, you, at }
 const busyLinks = new Map(); // link id -> 'Preparing…' | 'Summarising…'
-let selected = null;         // { type: 'card' | 'link', id }
+let selected = null;         // { type: 'card' | 'link' | 'frame', id }
+let overlaps = [];           // [{ a, b, files: [{ file, rel }] }] sessions editing the same uncommitted files
 
 const isRunning = (key) => { const v = views.get(key); return !!(v && (v.state === 'busy' || v.state === 'ready')); };
 const linkId = (l) => `${l.from}\u2192${l.to}`;
@@ -44,6 +45,7 @@ function setMode(m) {
     document.activeElement?.blur?.();
     renderBoard();
     refreshPreviews(true);
+    refreshOverlaps();
     canvasEl.focus({ preventScroll: true });
   } else {
     requestAnimationFrame(() => {
@@ -154,6 +156,7 @@ function linkPath(a, b) {
 
 const SVG = 'http://www.w3.org/2000/svg';
 function drawLinks() {
+  drawOverlaps();
   linksEl.querySelectorAll('path.link, path.link-hit').forEach((p) => p.remove());
   worldEl.querySelectorAll('.link-label').forEach((l) => l.remove());
   for (const l of board.links) {
@@ -183,9 +186,164 @@ function drawLinks() {
   }
 }
 
+// ---- frames: named areas that group cards ---------------------------------------------
+
+function drawFrames() {
+  const keep = new Set();
+  for (const f of board.frames) {
+    keep.add(f.id);
+    let el = worldEl.querySelector(`.frame[data-id="${f.id}"]`);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'frame';
+      el.dataset.id = f.id;
+      el.innerHTML = '<div class="frame-head"><span class="frame-name"></span></div><span class="frame-resize" title="Drag to resize"></span>';
+      worldEl.insertBefore(el, linksEl); // behind the lines and the cards
+    }
+    el.style.left = `${f.x}px`; el.style.top = `${f.y}px`;
+    el.style.width = `${f.w}px`; el.style.height = `${f.h}px`;
+    el.classList.toggle('selected', selected?.type === 'frame' && selected.id === f.id);
+    const name = el.querySelector('.frame-name');
+    if (!name.isContentEditable) name.textContent = f.name || 'Untitled';
+    el.querySelector('.frame-head').title = 'Drag to move the frame and the cards in it · double-click to rename · right-click for more';
+  }
+  worldEl.querySelectorAll('.frame').forEach((el) => { if (!keep.has(el.dataset.id)) el.remove(); });
+}
+function cardsInFrame(f) {
+  return Object.keys(board.cards).filter((k) => {
+    if (!worldEl.querySelector(`.card[data-key="${CSS.escape(k)}"]`)) return false;
+    const r = cardRect(k);
+    const cx = r.x + r.w / 2; const cy = r.y + r.h / 2;
+    return cx > f.x && cx < f.x + f.w && cy > f.y && cy < f.y + f.h;
+  });
+}
+// A frame's box around some cards: room for its name on top.
+function boundsAround(keys) {
+  const rs = keys.map(cardRect);
+  const minX = Math.min(...rs.map((r) => r.x)); const minY = Math.min(...rs.map((r) => r.y));
+  const maxX = Math.max(...rs.map((r) => r.x + r.w)); const maxY = Math.max(...rs.map((r) => r.y + r.h));
+  return { x: minX - 24, y: minY - 52, w: maxX - minX + 48, h: maxY - minY + 76 };
+}
+function addFrame(at, around) {
+  const f = around && around.length ? boundsAround(around) : { x: Math.round(at.x - 40), y: Math.round(at.y - 30), w: 620, h: 380 };
+  f.id = `f${Date.now().toString(36)}`;
+  f.name = '';
+  board.frames.push(f);
+  saveBoard();
+  drawFrames();
+  renameFrame(f.id);
+}
+function renameFrame(id) {
+  const f = board.frames.find((x) => x.id === id);
+  const name = worldEl.querySelector(`.frame[data-id="${id}"] .frame-name`);
+  if (!f || !name) return;
+  name.contentEditable = 'true';
+  name.textContent = f.name;
+  name.dataset.placeholder = 'Name this frame, e.g. Auth refactor';
+  name.focus();
+  document.getSelection().selectAllChildren(name);
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    name.contentEditable = 'false';
+    if (save) f.name = name.textContent.replace(/\s+/g, ' ').trim().slice(0, 60);
+    name.textContent = f.name || 'Untitled';
+    saveBoard();
+    canvasEl.focus({ preventScroll: true });
+  };
+  name.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+  name.onblur = () => finish(true);
+}
+function removeFrame(id) {
+  board.frames = board.frames.filter((f) => f.id !== id);
+  if (selected?.id === id) selected = null;
+  saveBoard();
+  drawFrames();
+}
+function frameMenu(id, at) {
+  const f = board.frames.find((x) => x.id === id);
+  if (!f) return;
+  openMenu(at, [
+    { label: 'Rename', hint: 'Double-click', run: () => renameFrame(id) },
+    { label: 'Fit to its cards', run: () => {
+      const ks = cardsInFrame(f);
+      if (!ks.length) return;
+      Object.assign(f, boundsAround(ks));
+      saveBoard(); drawFrames();
+    } },
+    '-',
+    { label: 'Delete frame', hint: 'Del', danger: true, title: 'The cards in it stay on the board.', run: () => removeFrame(id) },
+  ]);
+}
+
+// ---- warning lines: two sessions editing the same files ---------------------------------
+
+async function refreshOverlaps() {
+  if (mode !== 'board') return;
+  const keys = [...worldEl.querySelectorAll('.card')].map((c) => c.dataset.key);
+  const res = keys.length > 1 ? await deck.overlaps(keys) : [];
+  const before = JSON.stringify(overlaps);
+  overlaps = res || [];
+  if (JSON.stringify(overlaps) !== before) drawLinks();
+}
+setInterval(() => { if (mode === 'board' && document.hasFocus()) refreshOverlaps(); }, 15000);
+
+function drawOverlaps() {
+  linksEl.querySelectorAll('path.clash, path.clash-hit').forEach((p) => p.remove());
+  worldEl.querySelectorAll('.clash-label').forEach((l) => l.remove());
+  for (const o of overlaps) {
+    if (!worldEl.querySelector(`.card[data-key="${CSS.escape(o.a)}"]`) || !worldEl.querySelector(`.card[data-key="${CSS.escape(o.b)}"]`)) continue;
+    const a = cardRect(o.a); const b = cardRect(o.b);
+    const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }; const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    // Only the stretch between the two cards' edges, so the badge sits in the gap and not on a card.
+    const edge = (r, from, to) => {
+      const dx = to.x - from.x; const dy = to.y - from.y;
+      const t = Math.min(dx ? (r.w / 2) / Math.abs(dx) : Infinity, dy ? (r.h / 2) / Math.abs(dy) : Infinity, 1);
+      return { x: from.x + dx * t, y: from.y + dy * t };
+    };
+    const p1 = edge(a, ca, cb); const p2 = edge(b, cb, ca);
+    const d = `M${p1.x},${p1.y} L${p2.x},${p2.y}`;
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('class', 'clash');
+    linksEl.insertBefore(path, linksEl.querySelector('path.link, path.link-hit'));
+    const sa = sessions.find((s) => s.key === o.a); const sb = sessions.find((s) => s.key === o.b);
+    const label = document.createElement('button');
+    label.className = 'clash-label';
+    label.dataset.a = o.a; label.dataset.b = o.b;
+    label.textContent = `⚠ ${o.files.length} same file${o.files.length === 1 ? '' : 's'}`;
+    label.title = `"${sa ? shortTitle(sa) : ''}" and "${sb ? shortTitle(sb) : ''}" both edited, and the changes aren't committed yet:\n`
+      + o.files.slice(0, 12).map((f) => `  ${f.rel}`).join('\n') + (o.files.length > 12 ? `\n  …and ${o.files.length - 12} more` : '')
+      + '\n\nThey may be overwriting each other. Click for details.';
+    // Midway; nearer one end when a "Send context" arrow joins the same two cards.
+    const along = board.links.some((l) => (l.from === o.a && l.to === o.b) || (l.from === o.b && l.to === o.a)) ? 0.3 : 0.5;
+    label.style.left = `${p1.x + (p2.x - p1.x) * along}px`;
+    label.style.top = `${p1.y + (p2.y - p1.y) * along}px`;
+    worldEl.appendChild(label);
+  }
+}
+function clashMenu(a, b, at) {
+  const o = overlaps.find((x) => x.a === a && x.b === b);
+  const sa = sessions.find((s) => s.key === a); const sb = sessions.find((s) => s.key === b);
+  if (!o || !sa || !sb) return;
+  const items = [{ label: `Both "${shortTitle(sa)}" and "${shortTitle(sb)}" edited:`, run: () => {} }];
+  for (const f of o.files.slice(0, 10)) items.push({ label: `   ${f.rel}`, title: `${f.file}\nOpen in your editor`, run: () => deck.openEditor(a, f.file) });
+  if (o.files.length > 10) items.push({ label: `   …and ${o.files.length - 10} more`, run: () => openChanges(a) });
+  items.push('-',
+    { label: `Changes by "${shortTitle(sa)}"`, run: () => openChanges(a) },
+    { label: `Changes by "${shortTitle(sb)}"`, run: () => openChanges(b) });
+  openMenu(at, items);
+}
+
 function renderBoard() {
   if (mode !== 'board') return;
   placeRunning();
+  drawFrames();
   const keep = new Set();
   for (const s of sessions) {
     if (!board.cards[s.key]) continue;
@@ -264,7 +422,7 @@ function fitBoard() {
   const keys = [...worldEl.querySelectorAll('.card')].map((c) => c.dataset.key);
   const r = canvasEl.getBoundingClientRect();
   if (!keys.length) { board.view = { x: 0, y: 0, z: 1 }; applyView(); saveBoard(); return; }
-  const rects = keys.map(cardRect);
+  const rects = keys.map(cardRect).concat(board.frames.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h })));
   const minX = Math.min(...rects.map((c) => c.x)); const minY = Math.min(...rects.map((c) => c.y));
   const maxX = Math.max(...rects.map((c) => c.x + c.w)); const maxY = Math.max(...rects.map((c) => c.y + c.h));
   const pad = 48;
@@ -289,6 +447,7 @@ function select1(sel) {
   selected = sel;
   // Update highlights in place: redrawing would replace the element being clicked.
   worldEl.querySelectorAll('.card').forEach((c) => c.classList.toggle('selected', sel?.type === 'card' && c.dataset.key === sel.id));
+  worldEl.querySelectorAll('.frame').forEach((f) => f.classList.toggle('selected', sel?.type === 'frame' && f.dataset.id === sel.id));
   worldEl.querySelectorAll('.link-label').forEach((l) => l.classList.toggle('selected', sel?.type === 'link' && l.dataset.link === sel.id));
   linksEl.querySelectorAll('path.link-hit').forEach((hit) => {
     const on = sel?.type === 'link' && hit.dataset.link === sel.id;
@@ -306,6 +465,7 @@ canvasEl.addEventListener('pointerdown', (e) => {
   const card = e.target.closest('.card');
   const label = e.target.closest('.link-label');
   const hit = e.target.closest('.link-hit');
+  if (e.target.closest('.clash-label') || e.target.closest('.frame-name[contenteditable="true"]')) return; // handled on click / typing
   if (label || hit) {
     const id = (label || hit).dataset.link;
     select1({ type: 'link', id });
@@ -336,6 +496,29 @@ canvasEl.addEventListener('pointerdown', (e) => {
       tempLink.remove(); tempLink = null;
       if (over && over.dataset.key !== from) addLink(from, over.dataset.key);
     };
+  } else if (!card && (e.target.closest('.frame-head') || e.target.closest('.frame-resize'))) {
+    // Move a frame (with the cards in it), or resize it.
+    const fel = e.target.closest('.frame');
+    const f = board.frames.find((x) => x.id === fel.dataset.id);
+    const resizing = !!e.target.closest('.frame-resize');
+    const orig = { x: f.x, y: f.y, w: f.w, h: f.h };
+    const inside = resizing ? [] : cardsInFrame(f).map((k) => ({ k, x: board.cards[k].x, y: board.cards[k].y }));
+    move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 4) return;
+      moved = true;
+      const dx = Math.round((ev.clientX - start.x) / board.view.z); const dy = Math.round((ev.clientY - start.y) / board.view.z);
+      if (resizing) { f.w = Math.max(240, orig.w + dx); f.h = Math.max(140, orig.h + dy); } else {
+        f.x = orig.x + dx; f.y = orig.y + dy;
+        for (const c of inside) {
+          board.cards[c.k].x = c.x + dx; board.cards[c.k].y = c.y + dy;
+          const el = worldEl.querySelector(`.card[data-key="${CSS.escape(c.k)}"]`);
+          if (el) { el.style.left = `${c.x + dx}px`; el.style.top = `${c.y + dy}px`; }
+        }
+      }
+      drawFrames();
+      if (inside.length) drawLinks();
+    };
+    up = () => { if (moved) saveBoard(); else select1({ type: 'frame', id: f.id }); };
   } else if (card) {
     // Move a card.
     const key = card.dataset.key;
@@ -380,8 +563,12 @@ canvasEl.addEventListener('pointerdown', (e) => {
 canvasEl.addEventListener('click', (e) => {
   const label = e.target.closest('.link-label');
   if (label) linkMenu(label.dataset.link, label);
+  const clash = e.target.closest('.clash-label');
+  if (clash) clashMenu(clash.dataset.a, clash.dataset.b, clash);
 });
 canvasEl.addEventListener('dblclick', (e) => {
+  const head = e.target.closest('.frame-head');
+  if (head && !e.target.closest('.card')) { renameFrame(head.parentElement.dataset.id); return; }
   const card = e.target.closest('.card');
   if (card && !e.target.closest('.port')) openFromBoard(card.dataset.key, e.ctrlKey || e.metaKey);
 });
@@ -392,7 +579,14 @@ canvasEl.addEventListener('contextmenu', (e) => {
   const link = e.target.closest('.link-label, .link-hit');
   if (link) { select1({ type: 'link', id: link.dataset.link }); linkMenu(link.dataset.link, { x: e.clientX, y: e.clientY }); return; }
   if (card) { select1({ type: 'card', id: card.dataset.key }); cardMenu(card.dataset.key, { x: e.clientX, y: e.clientY }); return; }
+  const clash = e.target.closest('.clash-label');
+  if (clash) { clashMenu(clash.dataset.a, clash.dataset.b, { x: e.clientX, y: e.clientY }); return; }
+  const fhead = e.target.closest('.frame-head, .frame-resize');
+  if (fhead) { const id = fhead.parentElement.dataset.id; select1({ type: 'frame', id }); frameMenu(id, { x: e.clientX, y: e.clientY }); return; }
+  const at = toWorld(e.clientX, e.clientY);
   openMenu({ x: e.clientX, y: e.clientY }, [
+    { label: 'New frame here', title: 'A named area to group related sessions. Moving the frame moves the cards in it.', run: () => addFrame(at) },
+    '-',
     { label: 'Fit everything in view', run: fitBoard },
     { label: 'Tidy up: arrange in a grid', run: tidyBoard },
   ]);
@@ -402,7 +596,9 @@ canvasEl.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { select1(null); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
     e.preventDefault();
-    if (selected.type === 'link') removeLink(selected.id); else removeCard(selected.id);
+    if (selected.type === 'link') removeLink(selected.id);
+    else if (selected.type === 'frame') removeFrame(selected.id);
+    else removeCard(selected.id);
   }
   if (e.key === 'Enter' && selected?.type === 'card') openFromBoard(selected.id, e.ctrlKey);
 });
@@ -427,6 +623,7 @@ canvasEl.addEventListener('drop', (e) => {
   saveBoard();
   renderBoard();
   refreshPreviews(true);
+  refreshOverlaps();
   select1({ type: 'card', id: key });
 });
 
@@ -479,7 +676,8 @@ function cardMenu(key, at) {
     const to = sessions.find((x) => x.key === l.to);
     if (to) items.push({ label: `Send context to "${shortTitle(to)}"`, run: () => sendContext(l, 'snapshot') });
   }
-  items.push('-', { label: 'Remove from board', hint: 'Del', title: 'Only takes the card off the board. The session keeps running.', run: () => removeCard(key) });
+  items.push('-', { label: 'New frame around this card', run: () => addFrame(null, [key]) });
+  items.push({ label: 'Remove from board', hint: 'Del', title: 'Only takes the card off the board. The session keeps running.', run: () => removeCard(key) });
   openMenu(at, items);
 }
 function linkMenu(id, at) {

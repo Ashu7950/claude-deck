@@ -703,6 +703,64 @@ ipcMain.handle('session:changes', async (_e, { key }) => {
   if (mainRoot) branch = ((await run('git', ['-C', mainRoot, 'branch', '--show-current'])) || '').trim();
   return { files, repo: mainRoot ? path.basename(mainRoot) : '', repoDir: mainRoot, branch, editor: findEditor().name };
 });
+// Files that two or more sessions both edited and that still have uncommitted changes
+// (or aren't in git at all): a sign the sessions may be overwriting each other's work.
+const editedCache = new Map(); // conversation file -> { mtimeMs, files }
+function editedFilesCached(s) {
+  const f = sessionFile(s.dir, s.sid, s.account);
+  let st; try { st = fs.statSync(f); } catch { return []; }
+  const c = editedCache.get(f);
+  if (c && c.mtimeMs === st.mtimeMs) return c.files;
+  const files = editedFiles(s).map((x) => x.file);
+  editedCache.set(f, { mtimeMs: st.mtimeMs, files });
+  return files;
+}
+ipcMain.handle('board:overlaps', async (_e, { keys }) => {
+  const byFile = new Map(); // file -> [key]
+  for (const key of keys) {
+    const s = sessions.find((x) => x.key === key);
+    if (!s || s.sid === 'latest') continue;
+    for (const f of editedFilesCached(s)) {
+      if (!byFile.has(f)) byFile.set(f, []);
+      if (!byFile.get(f).includes(key)) byFile.get(f).push(key);
+    }
+  }
+  const shared = [...byFile.entries()].filter(([, ks]) => ks.length > 1);
+  if (!shared.length) return [];
+  const roots = new Map(); const dirty = new Map();
+  const rootOf = async (d) => { if (!roots.has(d)) roots.set(d, await repoRoot(d)); return roots.get(d); };
+  const dirtyIn = async (root) => {
+    if (dirty.has(root)) return dirty.get(root);
+    const set = new Set();
+    const out = await run('git', ['-C', root, 'status', '--porcelain=v1', '-uall', '-z']);
+    const parts = (out || '').split('\0');
+    for (let i = 0; i < parts.length; i++) {
+      const e = parts[i]; if (e.length < 4) continue;
+      set.add(path.resolve(root, e.slice(3)));
+      if (e[0] === 'R' || e[0] === 'C') i++;
+    }
+    dirty.set(root, set);
+    return set;
+  };
+  const pairs = new Map(); // "a\0b" -> { a, b, files: [] }
+  for (const [file, ks] of shared) {
+    const dir = path.dirname(file);
+    if (!fs.existsSync(dir)) continue;
+    const root = await rootOf(dir);
+    if (root && !(await dirtyIn(root)).has(file)) continue; // committed since: no clash left
+    if (!root && !fs.existsSync(file)) continue;
+    const rel = root ? path.relative(root, file) : tilde(file);
+    for (let i = 0; i < ks.length; i++) {
+      for (let j = i + 1; j < ks.length; j++) {
+        const [a, b] = [ks[i], ks[j]].sort();
+        const id = `${a}\0${b}`;
+        if (!pairs.has(id)) pairs.set(id, { a, b, files: [] });
+        pairs.get(id).files.push({ file, rel });
+      }
+    }
+  }
+  return [...pairs.values()];
+});
 ipcMain.handle('changes:diff', async (_e, { file }) => {
   const dir = fs.existsSync(path.dirname(file)) ? path.dirname(file) : '';
   const root = dir ? await repoRoot(dir) : '';

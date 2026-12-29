@@ -37,6 +37,8 @@ Switch with **Workspace | Board** at the top of the sidebar, or **Ctrl+Shift+B**
   - *Send* writes A's conversation (your messages and Claude's replies; tool calls and their output are left out; the most recent ~60k characters) to a file and puts `@that-file` into B's prompt.
   - *Summarise first, then send* has Claude write a short handover note from a copy of A (`claude -p --resume A --fork-session --no-session-persistence`, no tools; A is not changed). Takes a few seconds and some tokens.
   - Nothing is sent to B until you read it, add your ask and press Enter. If B isn't running it's started first.
+- **Frames:** right-click empty space → *New frame here*, or right-click a card → *New frame around this card*. Name it (double-click the name to rename). Dragging a frame's title moves the cards inside it; drag its corner to resize. Delete removes only the frame.
+- **Same-file warning:** an orange dotted line joins two sessions on the board that both edited a file that still has uncommitted changes (or isn't in git). Click its badge to see the files and open them or either session's Changes. It goes away once the changes are committed.
 - Handover files are kept in `handoffs/` next to `sessions.conf` and removed after 30 days.
 
 ## Install

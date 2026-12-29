@@ -71,6 +71,13 @@
         <p class="hint">Running sessions appear here by themselves. Drag any session from the sidebar to add it.</p>
       </div>
     </div>
+    <div id="peek" hidden>
+      <div class="peek-box">
+        <div class="peek-bar"><span class="peek-hint">The session's terminal · click outside to close</span>
+          <button type="button" id="peek-workspace">Open in workspace</button><button type="button" id="peek-close" title="Close (the session keeps running)">×</button></div>
+        <div id="peek-slot"></div>
+      </div>
+    </div>
   </main>
   <dialog id="new-dialog">
     <form method="dialog" id="new-form">

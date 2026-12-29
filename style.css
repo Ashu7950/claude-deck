@@ -415,22 +415,7 @@ path.clash { fill: none; stroke: #d97757; stroke-width: 2; stroke-dasharray: 3 5
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .card.big .card-screen pre { font-size: 11.5px; }
 .card-body[hidden] { display: none; }
-.card-ask { margin: 8px -4px 0; padding: 8px 9px 9px; border-radius: 7px; background: #33231d; border: 1px solid rgba(217,119,87,.55); }
-.card-ask[hidden] { display: none; }
-.ask-q { color: #f6d9cc; font-size: 12.5px; font-weight: 600; margin-bottom: 7px; overflow-wrap: anywhere; }
-.ask-opts { display: flex; flex-direction: column; gap: 4px; }
-.ask-opt { text-align: left; padding: 5px 9px; border-radius: 5px; border: 1px solid #5a4036; background: #2a1f1b; color: #ead6cd; font-size: 12px;
-  line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ask-opt:hover, .ask-opt:focus-visible { background: #4a3027; border-color: var(--accent); color: #fff; outline: none; }
-.ask-opt.yes { border-color: #4f6b46; background: #1f2a1c; color: #d4ecd0; }
-.ask-opt.yes:hover, .ask-opt.yes:focus-visible { background: #2c4027; border-color: var(--ready); }
-.card-reply { margin: 8px -4px 0; }
-.card-reply[hidden] { display: none; }
-.card-reply textarea { display: block; width: 100%; min-height: 30px; max-height: 110px; resize: none; padding: 6px 9px; font: inherit; font-size: 12.5px;
-  color: var(--text); background: #1a1a1a; border: 1px solid #333; border-radius: 6px; outline: none; }
-.card-reply textarea:focus { border-color: var(--busy); }
-.card.attention .card-reply textarea { border-color: rgba(217,119,87,.55); }
-.card-actions { display: flex; gap: 4px; margin: 8px -4px -2px; }
+.card.attention .card-actions { display: flex; gap: 4px; margin: 8px -4px -2px; }
 .card-actions button { flex: 1; height: 24px; padding: 0 6px; border-radius: 5px; border: 1px solid #353535; background: #2a2a2a; color: #bdbdbd; font-size: 11.5px; }
 .card-actions button:hover:not(:disabled) { background: #333; border-color: #454545; color: #fff; }
 .card-actions button:disabled { opacity: .4; cursor: default; }
@@ -447,15 +432,23 @@ path.clash { fill: none; stroke: #d97757; stroke-width: 2; stroke-dasharray: 3 5
 #board-next[hidden], #board-working[hidden] { display: none; }
 #board-working { flex: none; color: var(--busy); font-size: 12px; }
 
-.ask-opt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.card.asking .dot { background: var(--accent); border-color: var(--accent); animation: none; }
 
-/* scrollable card view; key buttons for Claude's full screens */
+/* scrollable card view */
 .card-screen { display: block; overflow-y: auto; overscroll-behavior: contain; }
-.card.panel .card-screen { height: 220px; }
-.card.big.panel .card-screen { height: 420px; }
-.card-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px -4px 0; padding: 6px 7px; border-radius: 6px; background: #22303f; border: 1px solid #3b4a5c; }
-.card-keys[hidden] { display: none; }
-.keys-hint { flex: 1 1 100%; color: #cfe3f7; font-size: 11.5px; margin-bottom: 2px; }
-.card-keys button { height: 24px; min-width: 32px; padding: 0 8px; border-radius: 5px; border: 1px solid #4a5d72; background: #2a3a4c; color: #e3eef9; font-size: 11.5px; }
-.card-keys button:hover { background: #34495f; border-color: var(--busy); }
+
+/* ---- the real terminal popped up over the board ------------------------------------------- */
+#board { position: relative; }
+#peek { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(0,0,0,.5); }
+#peek[hidden] { display: none; }
+.peek-box { width: min(1100px, 92%); height: 88%; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden;
+  background: var(--bg); border: 1px solid #3a3a3a; box-shadow: 0 16px 50px rgba(0,0,0,.6); }
+.peek-bar { display: flex; align-items: center; gap: 8px; height: 30px; flex: none; padding: 0 4px 0 12px; background: #202020; border-bottom: 1px solid var(--line);
+  color: var(--muted); font-size: 11.5px; }
+.peek-hint { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#peek-workspace { height: 22px; padding: 0 9px; border-radius: 5px; border: 1px solid #3a3a3a; background: #2a2a2a; color: var(--text); font-size: 11.5px; }
+#peek-workspace:hover { background: #333; }
+#peek-close { width: 24px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 16px; line-height: 1; }
+#peek-close:hover { background: var(--hover); color: var(--text); }
+#peek-slot { flex: 1; min-height: 0; display: flex; }
+#peek-slot > .pane { flex: 1; min-width: 0; }
+#peek-slot .pane-head { box-shadow: inset 3px 0 0 var(--c); }

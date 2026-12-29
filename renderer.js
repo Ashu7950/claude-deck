@@ -54,7 +54,7 @@ function viewFor(key) {
   const htitle = document.createElement('span'); htitle.className = 'pane-title';
   const hclose = document.createElement('button'); hclose.className = 'pane-close'; hclose.textContent = '×';
   hclose.title = 'Close this pane (the session keeps running)';
-  hclose.addEventListener('click', (e) => { e.stopPropagation(); closePane(key); });
+  hclose.addEventListener('click', (e) => { e.stopPropagation(); if (typeof peekKey !== 'undefined' && peekKey === key) closePeek(); else closePane(key); });
   const hctx = document.createElement('span'); hctx.className = 'ctx'; hctx.hidden = true;
   hctx.innerHTML = '<span class="ctx-bar"><span class="ctx-fill"></span></span><span class="ctx-pct"></span>';
   const hprompt = document.createElement('button'); hprompt.className = 'pane-btn'; hprompt.textContent = '⚡';
@@ -137,6 +137,7 @@ function layoutPanes(refit = true) {
   stageEl.dataset.count = String(shown.length);
   stageEl.classList.toggle('split', shown.length > 1);
   for (const [k, v] of views) {
+    if (typeof peekKey !== 'undefined' && k === peekKey) continue; // popped up over the board
     const i = shown.indexOf(k);
     v.pane.hidden = i < 0;
     v.pane.style.order = String(i);

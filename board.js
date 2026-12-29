@@ -1,7 +1,7 @@
 // Claude Deck — board view: every session as a card on a free-form canvas.
 // Move cards around, connect two with an arrow (A → B), and hand A's context to B:
 // either the conversation's messages, or a short note Claude writes first.
-/* global deck, sessions, views, statusOf, isAway, notifyFinished, select, openMenu, closeMenu, openChanges, openNewDialog, ensureStarted, renderItem, tint, isShown, projectName, ago, shown, activeKey */
+/* global deck, sessions, views, viewFor, layoutPanes, activeElsewhere, statusOf, select, openMenu, closeMenu, openChanges, openNewDialog, ensureStarted, renderItem, tint, isShown, projectName, ago, shown, activeKey */
 
 const boardEl = document.getElementById('board');
 const canvasEl = document.getElementById('board-canvas');
@@ -24,7 +24,6 @@ const board = (() => {
 const saveBoard = () => localStorage.setItem(BOARD_KEY, JSON.stringify(board));
 const dismissed = new Set(); // running sessions you took off the board (until they stop)
 const previews = new Map();  // key -> { claude, you, at } (last saved messages, for sessions that aren't running)
-const screens = new Map();   // key -> { lines, menu } read from the live terminal
 const busyLinks = new Map(); // link id -> 'Preparing…' | 'Summarising…'
 let selected = null;         // { type: 'card' | 'link' | 'frame', id }
 let overlaps = [];           // [{ a, b, files: [{ file, rel }] }] sessions editing the same uncommitted files
@@ -50,6 +49,7 @@ function setMode(m) {
     refreshOverlaps();
     canvasEl.focus({ preventScroll: true });
   } else {
+    closePeek();
     requestAnimationFrame(() => {
       for (const k of shown) views.get(k)?.fit.fit();
       if (activeKey) views.get(activeKey)?.term.focus();
@@ -86,100 +86,28 @@ function placeRunning() {
   if (added) saveBoard();
 }
 
-// ---- reading a running session's screen --------------------------------------------------
-// Claude Code draws a TUI: the conversation, then an input line (❯) with status lines under it.
-// When it asks you something (a permission, "trust this folder?"), the input line is replaced
-// by a question and a list of choices, one marked with ❯. We read both from the terminal.
+// ---- a running session's view on its card (read-only) -------------------------------------
+// The end of the session's terminal, as text. If Claude's input line can be found it's left
+// off (it's empty most of the time); if not, the card just shows a little more.
 
-const BORDER_RE = /^\s*[─━═╌]{6,}/; // a rule line; Claude puts the session's name in the one above the input
 function screenLines(key) {
   const v = views.get(key);
   if (!v) return [];
   const b = v.term.buffer.active;
   const out = [];
-  // The screen plus some scrollback, so the card's view can be scrolled back a little.
   for (let i = Math.max(0, b.length - 400); i < b.length; i++) out.push((b.getLine(i)?.translateToString(true) ?? '').replace(/\s+$/, ''));
   return out;
 }
-function findMenu(lines) {
+function previewLines(key) {
+  const lines = screenLines(key);
   let end = lines.length;
   while (end > 0 && !lines[end - 1].trim()) end--;
-  const from = Math.max(0, end - 30);
-  const tail = lines.slice(from, end);
-  const hasFooter = tail.some((l) => /esc to cancel|enter to (confirm|select)|esc to (go back|reject)/i.test(l));
-  for (let i = tail.length - 1; i >= 0; i--) {
-    const m = /^(\s*)❯ (\S.*)$/.exec(tail[i]);
-    if (!m) continue;
-    const ind = m[1].length;
-    const numbered = /^\d+\.\s/.test(m[2]);
-    if (!numbered && !hasFooter) return null; // that ❯ is the input line, not a list of choices
-    // Choices: lines at the same indent, "❯ " on the chosen one and two spaces on the others.
-    // A deeper-indented line continues the choice above it.
-    const isOpt = (l) => l.length > ind + 2 && l.slice(0, ind).trim() === '' && /^(❯| ) \S/.test(l.slice(ind));
-    const isCont = (l) => l.slice(0, ind + 3).trim() === '' && l.trim() !== '';
-    let a = i;
-    while (a > 0 && (isOpt(tail[a - 1]) || (isCont(tail[a - 1]) && a - 2 >= 0 && isOpt(tail[a - 2])))) a--;
-    const options = []; let current = 0;
-    let k = a;
-    for (; k < tail.length; k++) {
-      const l = tail[k];
-      if (isOpt(l)) {
-        if (l.slice(ind, ind + 1) === '❯') current = options.length;
-        options.push(l.slice(ind + 2).trim().replace(/^\d+\.\s+/, ''));
-      } else if (options.length && isCont(l) && !BORDER_RE.test(l)) {
-        options[options.length - 1] += ` ${l.trim()}`;
-      } else break;
-    }
-    if (options.length < 2 || options.length > 8) return null; // a long list is a full screen like /config, not a question
-    // The question: the nearest line above ending in "?", else the nearest text above.
-    let question = ''; let firstText = '';
-    for (let q = a - 1; q >= Math.max(0, a - 12); q--) {
-      const t = tail[q].trim();
-      if (!t || BORDER_RE.test(t)) continue;
-      if (!firstText) firstText = t;
-      if (/\?$/.test(t)) { question = t; break; }
-    }
-    return { question: question || firstText || 'Claude is asking you to choose', options, current, top: from + a, numbered };
-  }
-  return null;
-}
-function readScreen(key) {
-  const lines = screenLines(key);
-  const menu = findMenu(lines);
-  let end = lines.length;
-  while (end > 0 && !lines[end - 1].trim()) end--;   // the empty rows below a short conversation
-  let cut = end;
-  if (menu) {
-    // Stop above the whole dialog: it starts at the rule line over the question.
-    cut = menu.top;
-    for (let i = menu.top - 1; i >= Math.max(0, menu.top - 14); i--) if (BORDER_RE.test(lines[i])) { cut = i; break; }
-  } else {
-    // Drop the input line, the border around it, and the status lines under it.
-    // Claude's input line is "❯" plus a no-break space; your earlier messages use a plain space.
-    let at = -1;
-    for (let i = end - 1; i >= Math.max(0, end - 12) && at < 0; i--) if (/^❯(\u00a0|$)/.test(lines[i])) at = i;
-    for (let i = end - 1; i >= Math.max(0, end - 12) && at < 0; i--) if (/^❯ /.test(lines[i])) at = i;
-    if (at >= 0) cut = at;
-    else {
-      // No input line: Claude is showing a full screen of its own (/config, /resume, …) that takes keys.
-      const foot = lines.slice(0, end).filter((l) => l.trim()).slice(-3).join(' ');
-      if (/esc to |to navigate|enter to |space to /i.test(foot)) {
-        const rows = views.get(key)?.term.rows || 40;   // just the current screen, not what scrolled away before it
-        const screen = lines.slice(Math.max(0, end - rows), end);
-        // Skip what's left of Claude's banner above the screen's own top rule (▔▔▔).
-        const rule = screen.slice(0, 6).findIndex((l) => /^\s*[▔▁]{6,}/.test(l));
-        if (rule >= 0) screen.splice(0, rule + 1);
-        while (screen.length && (!screen[0].trim() || BORDER_RE.test(screen[0]))) screen.shift();
-        // Columns padded for a wide terminal ("Auto-compact ……… on") would wrap in a card: close the gaps.
-        return { lines: screen.map((l) => l.replace(/(\S) {3,}(?=\S)/g, '$1   ')), menu: null, panel: true };
-      }
-    }
-  }
-  while (cut > 0 && (!lines[cut - 1].trim() || BORDER_RE.test(lines[cut - 1]))) cut--;
-  return { lines: lines.slice(0, cut), menu, panel: false };
+  // Claude's input line starts with "❯" and a no-break space.
+  for (let i = end - 1; i >= Math.max(0, end - 12); i--) if (/^❯(\u00a0|$)/.test(lines[i])) { end = i; break; }
+  while (end > 0 && (!lines[end - 1].trim() || /^\s*[─━═╌]{6,}/.test(lines[end - 1]))) end--;
+  return lines.slice(0, end);
 }
 const needsYou = (key) => {
-  if (screens.get(key)?.menu) return true;
   const s = sessions.find((x) => x.key === key);
   return !!(s && statusOf(s).cls === 'attention');
 };
@@ -203,47 +131,11 @@ function makeCard(s) {
     + '<button class="card-icon card-expand" title="Bigger preview">⤢</button><button class="card-icon card-more" title="More">⋯</button></div>'
     + '<div class="card-meta"></div>'
     + '<div class="card-screen"><pre></pre></div><div class="card-body"></div>'
-    + '<div class="card-ask" hidden><div class="ask-q"></div><div class="ask-opts"></div></div>'
-    + '<div class="card-keys" hidden><span class="keys-hint">Claude is showing a screen that takes keys</span>'
-    + '<button data-key="esc" title="Esc: go back / close">Esc</button><button data-key="up" title="Up">↑</button><button data-key="down" title="Down">↓</button>'
-    + '<button data-key="space" title="Space: toggle">Space</button><button data-key="enter" title="Enter: choose">Enter</button></div>'
-    + '<div class="card-reply" hidden><textarea rows="1" spellcheck="false" placeholder="Reply to Claude…  Enter sends · / for commands"></textarea></div>'
-    + '<div class="card-actions"><button data-act="open" title="Open in the workspace (double-click the card)">Open</button>'
+    + '<div class="card-actions"><button data-act="open" title="Open its terminal here (double-click the card)">Open</button>'
     + '<button data-act="run"></button><button data-act="changes" title="Code changes made by this session">Changes</button>'
     + '<button data-act="connect" title="Connect to another card, to hand this session\'s context to it">Connect</button></div>'
     + '<span class="port" title="Drag onto another card to connect them: this session\'s context can then be handed to that one"></span>';
   card.querySelector('.card-title').textContent = shortTitle(s);
-  const ta = card.querySelector('textarea');
-  ta.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    const key = s.key;
-    const slash = mirrored.has(key);
-    // While typing a /command, keys go to Claude's own suggestion list.
-    if (slash && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Tab')) {
-      e.preventDefault();
-      deck.write(key, e.key === 'ArrowUp' ? '\x1b[A' : e.key === 'ArrowDown' ? '\x1b[B' : '\t');
-      if (e.key === 'Tab') setTimeout(() => syncFromClaude(key, ta), 250);
-      return;
-    }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      if (slash) { deck.write(key, '\r'); mirrored.delete(key); ta.value = ''; markSeen(key); return; }
-      if (!ta.value.trim()) { deck.write(key, '\r'); return; }   // empty box: Enter goes to Claude
-      sendReply(key, ta);
-      return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      if (slash) { clearMirror(key); ta.value = ''; deck.write(key, '\x1b'); return; }
-      if (ta.value) { ta.value = ''; return; }
-      deck.write(key, '\x1b');                                  // empty box: Esc goes to Claude
-    }
-  });
-  ta.addEventListener('input', () => {
-    ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 110)}px`;
-    mirrorSlash(s.key, ta.value);
-    drawLinks();
-  });
   return card;
 }
 
@@ -253,12 +145,11 @@ function paintCard(card, s) {
   card.style.left = `${c.x}px`;
   card.style.top = `${c.y}px`;
   const running = isRunning(s.key);
-  const asking = running && !!screens.get(s.key)?.menu;
-  card.className = `card ${asking ? 'attention asking' : st.cls}${c.big ? ' big' : ''}${running ? ' running' : ''}${running && screens.get(s.key)?.panel ? ' panel' : ''}${selected?.type === 'card' && selected.id === s.key ? ' selected' : ''}${connectFrom && connectFrom !== s.key ? ' connect-target' : ''}${connectFrom === s.key ? ' connect-source' : ''}`;
+  card.className = `card ${st.cls}${c.big ? ' big' : ''}${running ? ' running' : ''}${selected?.type === 'card' && selected.id === s.key ? ' selected' : ''}${connectFrom && connectFrom !== s.key ? ' connect-target' : ''}${connectFrom === s.key ? ' connect-source' : ''}`;
   card.title = `${s.title}\n${s.folder}`;
   card.querySelector('.card-title').textContent = shortTitle(s);
   const p = previews.get(s.key);
-  const label = asking ? 'Asking you' : st.cls === 'attention' ? 'Waiting for you' : st.label.replace(/ — click.*$/, '');
+  const label = st.cls === 'attention' ? 'Waiting for you' : st.label.replace(/ — click.*$/, '');
   const when = running ? label : p && p.at ? (ago(p.at) === 'now' ? 'just now' : `${ago(p.at)} ago`) : label;
   card.querySelector('.card-meta').textContent = `${projectName(s.folder)} · ${when}`;
   const run = card.querySelector('[data-act="run"]');
@@ -269,8 +160,6 @@ function paintCard(card, s) {
   card.querySelector('.card-expand').title = c.big ? 'Smaller' : 'Bigger preview';
   card.querySelector('.card-screen').hidden = !running;
   card.querySelector('.card-body').hidden = running;
-  card.querySelector('.card-reply').hidden = !running || asking || !!screens.get(s.key)?.panel;
-  card.querySelector('.card-keys').hidden = !running || !screens.get(s.key)?.panel;
   paintLive(card, s.key);
   const body = card.querySelector('.card-body');
   body.textContent = '';
@@ -278,130 +167,23 @@ function paintCard(card, s) {
     const who = document.createElement('span'); who.className = 'who';
     who.textContent = p.claude ? 'Claude: ' : 'You: ';
     body.append(who, p.claude || p.you);
+    body.classList.remove('none');
   } else {
     body.classList.add('none');
     body.textContent = s.sid === 'latest' ? 'Latest session in this folder' : 'No messages yet';
   }
-  if (p && (p.claude || p.you)) body.classList.remove('none');
 }
 
-// The live part of a card: the end of the terminal, and Claude's question if it's asking one.
+// The card's view: follows new output unless you've scrolled up to read.
 function paintLive(card, key) {
-  if (!isRunning(key)) { screens.delete(key); return; }
-  const scr = readScreen(key);
-  const prevMenu = JSON.stringify(screens.get(key)?.menu || null);
-  const prevPanel = !!screens.get(key)?.panel;
-  screens.set(key, scr);
-  // The view scrolls; it follows new output unless you've scrolled up to read.
+  if (!isRunning(key)) return;
   const view = card.querySelector('.card-screen');
   const pre = view.querySelector('pre');
   const atBottom = !pre.textContent || view.scrollTop + view.clientHeight >= view.scrollHeight - 12;
-  const text = scr.lines.join('\n');
-  if (pre.textContent !== text) {
-    pre.textContent = text;
-    if (scr.panel) {
-      // A full screen (like /config): keep its highlighted row in view as you move with ↑ ↓.
-      const i = scr.lines.findIndex((l) => /^\s*❯ /.test(l));
-      const lineH = parseFloat(getComputedStyle(pre).lineHeight) || 15;
-      if (i >= 0) {
-        const y = i * lineH;
-        if (y < view.scrollTop + lineH || y > view.scrollTop + view.clientHeight - 2 * lineH) view.scrollTop = Math.max(0, y - view.clientHeight / 3);
-      }
-    } else if (atBottom) view.scrollTop = view.scrollHeight;
-  }
-  if (scr.panel !== prevPanel) {
-    card.querySelector('.card-keys').hidden = !scr.panel;
-    card.querySelector('.card-reply').hidden = scr.panel || !!scr.menu;
-    card.classList.toggle('panel', scr.panel);
-    if (scr.panel) view.scrollTop = 0;
-    requestAnimationFrame(drawLinks);
-  }
-  const ask = card.querySelector('.card-ask');
-  const m = scr.menu;
-  if (JSON.stringify(m || null) !== prevMenu || ask.hidden === !!m) {
-    ask.hidden = !m;
-    card.querySelector('.card-reply').hidden = !!m || scr.panel;
-    card.classList.toggle('asking', !!m);
-    if (m) {
-      card.querySelector('.ask-q').textContent = m.question;
-      const opts = card.querySelector('.ask-opts');
-      opts.textContent = '';
-      m.options.forEach((o, i) => {
-        const b = document.createElement('button');
-        b.className = `ask-opt${i === m.current ? ' current' : ''}${/^no\b/i.test(o) ? ' no' : /^yes\b/i.test(o) ? ' yes' : ''}`;
-        b.textContent = m.numbered ? `${i + 1}. ${o}` : o;
-        b.title = o;
-        b.addEventListener('click', (e) => { e.stopPropagation(); answer(key, i); });
-        opts.appendChild(b);
-      });
-    }
-    // Asking or not changes the card's state line and colour; flag it in the sidebar and notify if you're elsewhere.
-    const s = sessions.find((x) => x.key === key);
-    if (s) paintCard(card, s);
-    if (m && prevMenu === 'null') {
-      const v = views.get(key);
-      if (v && !isShown(key)) { v.unseen = true; renderItem(key); }
-      if (isAway(key)) notifyFinished(key, `is asking: ${m.question}`);
-    }
-    requestAnimationFrame(drawLinks);
-    updateCounts();
-  }
-}
-// Pick choice i in Claude's list the way a keyboard would: arrow keys to it, then Enter.
-async function answer(key, i) {
-  const m = screens.get(key)?.menu;
-  if (!m) return;
-  const steps = i - m.current;
-  const arrow = steps > 0 ? '\x1b[B' : '\x1b[A';
-  for (let n = 0; n < Math.abs(steps); n++) { deck.write(key, arrow); await new Promise((r) => setTimeout(r, 35)); }
-  await new Promise((r) => setTimeout(r, 60));
-  deck.write(key, '\r');
-  markSeen(key);
-}
-// ---- /commands typed live -----------------------------------------------------------------
-// A reply starting with "/" is typed into Claude as you go, so Claude shows its own suggestions
-// (they appear in the card's view) and ↑ ↓ Tab Enter pick from them as in the terminal.
-const mirrored = new Map(); // key -> text typed into Claude so far
-function mirrorSlash(key, text) {
-  const was = mirrored.get(key);
-  const want = /^\/[^\n]*$/.test(text) ? text : null;
-  if (was === undefined && want === null) return;
-  const from = was || '';
-  const to = want || '';
-  let p = 0;
-  while (p < from.length && p < to.length && from[p] === to[p]) p++;
-  const back = [...from.slice(p)].length;
-  deck.write(key, '\x7f'.repeat(back) + to.slice(p));
-  if (want === null) mirrored.delete(key); else mirrored.set(key, to);
-}
-function clearMirror(key) {
-  const was = mirrored.get(key);
-  if (was) deck.write(key, '\x7f'.repeat([...was].length));
-  mirrored.delete(key);
-}
-// After Tab completes a command in Claude, copy the completed text back into the box.
-function syncFromClaude(key, ta) {
-  const lines = screenLines(key);
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 14); i--) {
-    const m = /^❯\u00a0(\/.*)$/.exec(lines[i]);
-    if (m) { ta.value = m[1].trimEnd(); mirrored.set(key, ta.value); return; }
-  }
-}
-const KEYS = { esc: '\x1b', up: '\x1b[A', down: '\x1b[B', space: ' ', enter: '\r' };
-
-function sendReply(key, ta) {
-  const text = ta.value.replace(/\s+$/, '');
-  if (!text || !isRunning(key)) return;
-  const v = views.get(key);
-  v.term.paste(text);                       // as a paste, so a multi-line reply stays one message
-  setTimeout(() => deck.write(key, '\r'), 120);
-  ta.value = '';
-  ta.style.height = '';
-  markSeen(key);
-}
-function markSeen(key) {
-  const v = views.get(key);
-  if (v && v.unseen) { v.unseen = false; renderItem(key); }
+  const text = previewLines(key).join('\n');
+  if (pre.textContent === text) return;
+  pre.textContent = text;
+  if (atBottom) view.scrollTop = view.scrollHeight;
 }
 const liveTimers = new Map();
 // Called for every bit of terminal output; repaints that card at most a few times a second.
@@ -414,6 +196,47 @@ function boardData(key) {
   }, 250));
 }
 
+// ---- the real terminal, popped up over the board ---------------------------------------------
+// The session's own terminal (the same one the workspace shows) is moved into a pop-up, so
+// everything works as usual: typing, /commands, Esc, approvals. Closing puts it back.
+
+const peekEl = document.getElementById('peek');
+const peekSlot = document.getElementById('peek-slot');
+let peekKey = null;
+async function openPeek(key) {
+  const s = sessions.find((x) => x.key === key);
+  if (!s) return;
+  if (peekKey && peekKey !== key) closePeek();
+  if (activeElsewhere(s) && !isRunning(key)
+      && !window.confirm(`"${s.title}" was active ${ago(s.mtimeMs)} ago and may still be open in another terminal.\n\nOpening it here too can mix up the conversation. Open it anyway?`)) return;
+  const v = viewFor(key);
+  peekKey = key;
+  peekSlot.appendChild(v.pane);
+  v.pane.hidden = false;
+  v.pane.classList.add('peeking');
+  peekEl.hidden = false;
+  v.unseen = false;
+  renderItem(key);
+  await ensureStarted(key);
+  requestAnimationFrame(() => { v.fit.fit(); v.term.focus(); });
+}
+function closePeek() {
+  if (!peekKey) return;
+  const v = views.get(peekKey);
+  peekKey = null;
+  peekEl.hidden = true;
+  if (v) {
+    v.pane.classList.remove('peeking');
+    document.getElementById('stage').appendChild(v.pane);
+  }
+  layoutPanes();   // back to its place (and size) in the workspace, or hidden
+  canvasEl.focus({ preventScroll: true });
+}
+peekEl.addEventListener('mousedown', (e) => { if (e.target === peekEl) closePeek(); }); // click outside the pop-up
+document.getElementById('peek-close').addEventListener('click', closePeek);
+document.getElementById('peek-workspace').addEventListener('click', () => { const k = peekKey; closePeek(); openFromBoard(k); });
+
+
 // ---- toolbar: who needs you -------------------------------------------------------------
 
 const nextBtn = document.getElementById('board-next');
@@ -421,7 +244,7 @@ const workingEl = document.getElementById('board-working');
 function updateCounts() {
   const keys = [...worldEl.querySelectorAll('.card')].map((c) => c.dataset.key);
   const need = keys.filter(needsYou);
-  const working = keys.filter((k) => views.get(k)?.state === 'busy' && !screens.get(k)?.menu).length;
+  const working = keys.filter((k) => views.get(k)?.state === 'busy').length;
   nextBtn.hidden = !need.length;
   nextBtn.textContent = `${need.length} need${need.length === 1 ? 's' : ''} you →`;
   nextBtn.title = 'Go to the next session that is waiting for you';
@@ -435,8 +258,7 @@ nextBtn.addEventListener('click', () => {
   const key = keys[nextIndex++ % keys.length];
   centerOn(key);
   select1({ type: 'card', id: key });
-  const card = worldEl.querySelector(`.card[data-key="${CSS.escape(key)}"]`);
-  (card.querySelector('.card-ask:not([hidden]) .ask-opt') || card.querySelector('.card-reply:not([hidden]) textarea'))?.focus({ preventScroll: true });
+  openPeek(key);
 });
 document.getElementById('board-new').addEventListener('click', () => openNewDialog());
 function centerOn(key) {
@@ -795,7 +617,7 @@ canvasEl.addEventListener('pointerdown', (e) => {
   const label = e.target.closest('.link-label');
   const hit = e.target.closest('.link-hit');
   if (e.target.closest('.clash-label') || e.target.closest('.frame-name[contenteditable="true"]')) return; // handled on click / typing
-  if (e.target.closest('.card button, .card textarea, .card-ask') || e.target.classList.contains('card-screen')) return; // the card's own controls (and its view's scrollbar)
+  if (e.target.closest('.card button') || e.target.classList.contains('card-screen')) return; // the card's own buttons (and its view's scrollbar)
   if (connectFrom) {
     // Connect mode: the next card clicked receives the connection.
     const from = connectFrom;
@@ -900,16 +722,12 @@ canvasEl.addEventListener('pointerdown', (e) => {
 
 canvasEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.card button');
-  if (btn && btn.dataset.key && btn.closest('.card-keys')) {
-    deck.write(btn.closest('.card').dataset.key, KEYS[btn.dataset.key]);
-    return;
-  }
-  if (btn && !btn.closest('.card-ask')) {
+  if (btn) {
     const key = btn.closest('.card').dataset.key;
     if (btn.classList.contains('card-more')) { select1({ type: 'card', id: key }); cardMenu(key, btn); return; }
     if (btn.classList.contains('card-expand')) { board.cards[key].big = !board.cards[key].big; saveBoard(); renderBoard(); return; }
     const act = btn.dataset.act;
-    if (act === 'open') openFromBoard(key);
+    if (act === 'open') openPeek(key);
     if (act === 'changes') openChanges(key);
     if (act === 'connect') startConnect(key);
     if (act === 'run') {
@@ -927,7 +745,8 @@ canvasEl.addEventListener('dblclick', (e) => {
   const head = e.target.closest('.frame-head');
   if (head && !e.target.closest('.card')) { renameFrame(head.parentElement.dataset.id); return; }
   const card = e.target.closest('.card');
-  if (card && !e.target.closest('.port, button, textarea, .card-ask')) openFromBoard(card.dataset.key, e.ctrlKey || e.metaKey);
+  if (!card || e.target.closest('.port, button')) return;
+  if (e.ctrlKey || e.metaKey) openFromBoard(card.dataset.key, true); else openPeek(card.dataset.key);
 });
 
 canvasEl.addEventListener('contextmenu', (e) => {
@@ -950,7 +769,7 @@ canvasEl.addEventListener('contextmenu', (e) => {
 });
 
 canvasEl.addEventListener('keydown', (e) => {
-  if (e.target.closest('textarea, input, [contenteditable="true"]')) return;
+  if (e.target.closest('input, [contenteditable="true"]')) return;
   if (e.key === 'Escape') { if (connectFrom) endConnect(); select1(null); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
     e.preventDefault();
@@ -958,7 +777,7 @@ canvasEl.addEventListener('keydown', (e) => {
     else if (selected.type === 'frame') removeFrame(selected.id);
     else removeCard(selected.id);
   }
-  if (e.key === 'Enter' && selected?.type === 'card') openFromBoard(selected.id, e.ctrlKey);
+  if (e.key === 'Enter' && selected?.type === 'card') openPeek(selected.id);
 });
 
 // Drag a session from the sidebar onto the board to add it there.
@@ -1041,8 +860,9 @@ function cardMenu(key, at) {
   if (!s) return;
   const outgoing = board.links.filter((l) => l.from === key);
   const items = [
-    { label: 'Open', hint: 'Double-click', run: () => openFromBoard(key) },
-    { label: 'Open beside', hint: 'Ctrl+double-click', run: () => openFromBoard(key, true) },
+    { label: 'Open here', hint: 'Double-click', title: 'Its terminal pops up over the board', run: () => openPeek(key) },
+    { label: 'Open in workspace', run: () => openFromBoard(key) },
+    { label: 'Open in workspace beside', hint: 'Ctrl+double-click', run: () => openFromBoard(key, true) },
     { label: 'Changes', run: () => openChanges(key) },
   ];
   for (const l of outgoing) {
@@ -1108,7 +928,7 @@ async function sendContext(l, how) {
   const text = `Here is ${what} from my other Claude session "${shortTitle(a)}" (${a.folder}), for context: ${ref} — read it before we continue. `;
   // Into B's prompt, not sent: you read it, add your ask, and press Enter.
   const wasRunning = isRunning(l.to);
-  openFromBoard(l.to);
+  await openPeek(l.to);
   if (!wasRunning) await waitReady(l.to);
   const v = views.get(l.to);
   if (!v || !isRunning(l.to)) { status(`"${shortTitle(b)}" could not start.`, 'error'); return; }

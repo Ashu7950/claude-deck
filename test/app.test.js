@@ -25,7 +25,7 @@ async function run(t, root, home) {
   const env = { ...process.env, HOME: home, CLAUDE_WORKSPACE_CONF: conf, CLAUDE_DECK_USER_DATA: path.join(home, 'ud'),
     CLAUDE_DECK_CLAUDE: path.join(__dirname, 'fixtures', 'claude'), DECK_TEST_OUT: out };
   delete env.CLAUDE_CONFIG_DIR; delete env.ELECTRON_RUN_AS_NODE;
-  const r = spawnSync(require('electron'), ['--require', path.join(__dirname, 'fixtures', 'drive.js'), root], { env, timeout: 50000, encoding: 'utf8' });
+  const r = spawnSync(require('electron'), [...(process.env.CI ? ['--no-sandbox'] : []), '--require', path.join(__dirname, 'fixtures', 'drive.js'), root], { env, timeout: 50000, encoding: 'utf8' });
   assert.ok(fs.existsSync(out), `the app did not finish:\n${r.stderr}`);
   const seen = JSON.parse(fs.readFileSync(out, 'utf8'));
   await t.test('a session that was only started is not waiting for you', () => assert.deepEqual(seen.justStarted, ['ready', 'ready']));

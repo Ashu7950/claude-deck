@@ -52,6 +52,11 @@ jobs:
     needs: linux
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
       - uses: actions/download-artifact@v4
         with:
           name: linux-unpacked
@@ -68,6 +73,8 @@ jobs:
             xvfb-run -a linux-unpacked/claude-deck --no-sandbox || true
           cat /tmp/selftest.txt
           grep -q "fake claude: --session-id 00000000-0000-4000-8000-000000000000" /tmp/selftest.txt
+      - name: Tests
+        run: xvfb-run -a npm test
 
   windows:
     runs-on: windows-latest
@@ -79,6 +86,9 @@ jobs:
           node-version: 22
 
       - run: npm ci
+
+      - name: Tests (running programs from paths with spaces, safe saves)
+        run: node --test test/system.test.js
 
       - name: Build installer + portable exe
         run: npx electron-builder --win --publish never

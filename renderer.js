@@ -1054,7 +1054,7 @@ document.getElementById('settings').addEventListener('click', async (e) => {
 
 deck.onData(({ key, data }) => {
   const v = viewFor(key);
-  v.term.write(data);
+  v.term.write(data, () => { if (typeof boardData === 'function') boardData(key); });
   v.lastOutput = Date.now();
   v.burst += data.length;
   if (v.state !== 'busy') setState(key, 'busy');

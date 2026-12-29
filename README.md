@@ -28,16 +28,20 @@ Your daily [Claude Code](https://docs.claude.com/en/docs/claude-code) sessions i
 
 Switch with **Workspace | Board** at the top of the sidebar, or **Ctrl+Shift+B**.
 
-- Every running session is a card showing its state, context use and the last thing Claude said. Cards that need you have an orange outline.
+- Every running session is a card with a **live view of its terminal** (⤢ makes it bigger), its state and context use. Cards that need you have an orange outline.
+- **Reply from the card:** type in its box and press Enter; it goes to that session without opening it.
+- **Answer Claude's questions from the card:** when Claude asks for permission or to choose ("Do you want to create notes.txt?"), the card shows the question with a button per choice.
+- **Buttons on every card:** Open, Start/Stop (without leaving the board), Changes, Connect, and ⋯ for the rest.
+- **Toolbar:** *+ New session*; *N need you →* jumps to the next session waiting for you; how many are working.
 - Drag cards to arrange them, drag the empty space to pan, scroll to pan, Ctrl+scroll to zoom, **Fit** to see everything. The layout is remembered.
 - Drag any session from the sidebar onto the board to add it, even one that isn't running. Right-click → Remove from board takes it off; the session keeps running.
-- Double-click a card to open it (Ctrl+double-click: beside).
-- **Connect two sessions:** drag the ○ on a card's right edge onto another card. The arrow A → B means B can take A's context.
+- Double-click a card (or Open) to open it in the workspace (Ctrl+double-click: beside).
+- **Connect two sessions:** click Connect on a card, then the card that should get its context (or drag the ○ on a card's right edge onto it). The arrow A → B means B can take A's context.
 - **Send context** on the arrow:
   - *Send* writes A's conversation (your messages and Claude's replies; tool calls and their output are left out; the most recent ~60k characters) to a file and puts `@that-file` into B's prompt.
   - *Summarise first, then send* has Claude write a short handover note from a copy of A (`claude -p --resume A --fork-session --no-session-persistence`, no tools; A is not changed). Takes a few seconds and some tokens.
   - Nothing is sent to B until you read it, add your ask and press Enter. If B isn't running it's started first.
-- **Frames:** right-click empty space → *New frame here*, or right-click a card → *New frame around this card*. Name it (double-click the name to rename). Dragging a frame's title moves the cards inside it; drag its corner to resize. Delete removes only the frame.
+- **Frames:** right-click empty space → *New frame here*, or right-click a card → *New frame around this card*. Name it (double-click the name to rename). Dragging a frame's title moves the cards inside it; drag its corner to resize. Its menu has *Start all in this frame*. Delete removes only the frame.
 - **Same-file warning:** an orange dotted line joins two sessions on the board that both edited a file that still has uncommitted changes (or isn't in git). Click its badge to see the files and open them or either session's Changes. It goes away once the changes are committed.
 - Handover files are kept in `handoffs/` next to `sessions.conf` and removed after 30 days.
 

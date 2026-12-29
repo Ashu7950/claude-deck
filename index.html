@@ -45,7 +45,10 @@
   </main>
   <main id="board">
     <div class="board-bar">
-      <span class="board-hint">Drag cards to arrange · drag a card's <span class="port-demo"></span> onto another to connect · double-click to open</span>
+      <button type="button" id="board-new" title="Start a new session">+ New session</button>
+      <button type="button" id="board-next" hidden></button>
+      <span id="board-working" hidden></span>
+      <span class="board-hint">Drag to arrange · double-click a card to open it</span>
       <span id="board-status" hidden></span>
       <span class="board-tools">
         <button type="button" id="board-zoom-out" title="Zoom out (Ctrl+scroll)">−</button>
